@@ -134,7 +134,7 @@ export function buildState(hass: HassLike, cfg: CardConfig): CardState {
       eddiStatus,
       /\bmax(?:imum)?\s+temp(?:erature)?\s+reached\b/i
     );
-    const eddiDiverting = !eddiStatus || /\bdivert(?:ing)?\b/i.test(eddiStatus);
+    const eddiDiverting = !eddiStatus || /\b(?:divert(?:ing)?|boost(?:ing)?)\b/i.test(eddiStatus);
     const eddiActive = eddiW > thr && eddiDiverting && !eddiAtMaxTemp;
     add(
       {

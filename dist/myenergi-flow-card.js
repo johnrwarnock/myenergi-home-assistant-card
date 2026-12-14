@@ -442,7 +442,7 @@ function buildState(hass, cfg) {
     if (cfg.eddi?.power_entity) {
         const eddiStatus = readText(hass, cfg.eddi.status_entity);
         const eddiAtMaxTemp = hasStatus(eddiStatus, /\bmax(?:imum)?\s+temp(?:erature)?\s+reached\b/i);
-        const eddiDiverting = !eddiStatus || /\bdivert(?:ing)?\b/i.test(eddiStatus);
+        const eddiDiverting = !eddiStatus || /\b(?:divert(?:ing)?|boost(?:ing)?)\b/i.test(eddiStatus);
         const eddiActive = eddiW > thr && eddiDiverting && !eddiAtMaxTemp;
         add({
             id: "eddi",
