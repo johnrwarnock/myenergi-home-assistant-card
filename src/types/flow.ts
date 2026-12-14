@@ -11,6 +11,8 @@ export interface NodeDef {
   houseMood?: "smile" | "neutral" | "frown";
   active: boolean;
   complete?: boolean;
+  /** Device is on a manual / timed boost — shows an up-arrow badge */
+  boosting?: boolean;
   /** zappi only: no car plugged in */
   unplugged?: boolean;
   /** Entity whose more-info dialog opens when the node is tapped */

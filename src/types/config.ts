@@ -61,6 +61,12 @@ export interface CardConfig {
     invert?: boolean;
     /** Net flow below this many watts shows the battery as idle. Default 100. */
     idle_threshold_w?: number;
+    /**
+     * Entity (or list) that shows a boost badge, e.g. a libbi status sensor
+     * ("Target Charge", "Duration Charging", "Boost…") or a charge-from-grid
+     * switch (state "on").
+     */
+    boost_entity?: string | string[];
   };
 
   /** Grid connection, or generator for off-grid sites. */
@@ -72,14 +78,14 @@ export interface CardConfig {
   zappi?: NodeConfig & {
     /** e.g. select.zappi_charge_mode — shown under the label */
     mode_entity?: string;
-    /** e.g. sensor.zappi_status — used to show a check when fully charged */
+    /** e.g. sensor.zappi_status — shows a check when fully charged, up arrows when boosting */
     status_entity?: string;
     /** e.g. sensor.zappi_plug_status — shows a crossed-out plug when no car is connected */
     plug_entity?: string;
   };
 
   eddi?: NodeConfig & {
-    /** e.g. sensor.eddi_status — shown under the label */
+    /** e.g. sensor.eddi_status — shown under the label; check at max temp, up arrows when boosting */
     status_entity?: string;
   };
 

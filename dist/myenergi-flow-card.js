@@ -361,6 +361,17 @@ function readText(hass, entityId) {
 function hasStatus(status, pattern) {
     return !!status && pattern.test(status);
 }
+const BOOST_RE = /\bboost(?:ing|ed)?\b/i;
+/** libbi reports its boost modes as "Target Charge" / "Duration Charging". */
+const BATTERY_BOOST_RE = /\bboost(?:ing|ed)?\b|\btarget\s+charg(?:e|ing)\b|\bduration\s+charg(?:e|ing)\b/i;
+function anyBoosting(hass, ids) {
+    if (!ids)
+        return false;
+    return (Array.isArray(ids) ? ids : [ids]).some((id) => {
+        const st = readText(hass, id);
+        return !!st && (st === "on" || BATTERY_BOOST_RE.test(st));
+    });
+}
 function buildState(hass, cfg) {
     const thr = cfg.display?.idle_threshold_w ?? 30;
     const pos = (w) => Math.max(0, w ?? 0);
@@ -453,6 +464,7 @@ function buildState(hass, cfg) {
             subLabel: eddiStatus,
             active: eddiActive,
             complete: eddiAtMaxTemp,
+            boosting: hasStatus(eddiStatus, BOOST_RE),
             tapEntity: cfg.eddi.tap_entity ?? cfg.eddi.power_entity,
         }, {
             node: "eddi",
@@ -476,6 +488,7 @@ function buildState(hass, cfg) {
             subLabel: readText(hass, cfg.zappi.mode_entity),
             active: zappiW > thr,
             complete: zappiComplete,
+            boosting: !unplugged && hasStatus(zappiStatus, BOOST_RE),
             unplugged,
             tapEntity: cfg.zappi.tap_entity ?? cfg.zappi.power_entity,
         }, { node: "zappi", powerW: zappiW, direction: idleOut(zappiW), chevronColor: mixColour });
@@ -496,6 +509,7 @@ function buildState(hass, cfg) {
             socPct: soc === null ? null : Math.max(0, Math.min(100, soc)),
             active: charging || discharging,
             complete: soc !== null && soc > 98 && !charging,
+            boosting: anyBoosting(hass, cfg.battery.boost_entity),
             tapEntity: cfg.battery.tap_entity ?? cfg.battery.power_entity,
         }, {
             node: "battery",
@@ -765,7 +779,20 @@ class MyenergiFlowCard extends i {
             ? w `<text x="${pos.cx}" y="${powerY}" text-anchor="middle"
               font-size="14.95" font-weight="400" fill="${valueColour}">${formatPower(node.powerW)}</text>`
             : A}
-      ${node.complete
+      ${node.boosting && !node.unplugged
+            ? (() => {
+                const bx = pos.cx + NODE_R * 0.72;
+                const by = pos.cy - NODE_R * 0.72;
+                return w `
+                <circle cx="${bx}" cy="${by}" r="10"
+                  fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
+                <path d="M ${bx - 4} ${by - 0.5} l 4 -4 4 4 M ${bx - 4} ${by + 4.5} l 4 -4 4 4"
+                  fill="none" stroke="#ffffff" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+              `;
+            })()
+            : A}
+      ${node.complete && !node.boosting
             ? w `
               <circle cx="${pos.cx + NODE_R * 0.72}" cy="${pos.cy - NODE_R * 0.72}" r="10"
                 fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>

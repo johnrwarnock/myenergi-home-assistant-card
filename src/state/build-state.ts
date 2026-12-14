@@ -40,6 +40,18 @@ function hasStatus(status: string | undefined, pattern: RegExp): boolean {
   return !!status && pattern.test(status);
 }
 
+const BOOST_RE = /\bboost(?:ing|ed)?\b/i;
+/** libbi reports its boost modes as "Target Charge" / "Duration Charging". */
+const BATTERY_BOOST_RE = /\bboost(?:ing|ed)?\b|\btarget\s+charg(?:e|ing)\b|\bduration\s+charg(?:e|ing)\b/i;
+
+function anyBoosting(hass: HassLike, ids: string | string[] | undefined): boolean {
+  if (!ids) return false;
+  return (Array.isArray(ids) ? ids : [ids]).some((id) => {
+    const st = readText(hass, id);
+    return !!st && (st === "on" || BATTERY_BOOST_RE.test(st));
+  });
+}
+
 export function buildState(hass: HassLike, cfg: CardConfig): CardState {
   const thr = cfg.display?.idle_threshold_w ?? 30;
   const pos = (w: number | null) => Math.max(0, w ?? 0);
@@ -146,6 +158,7 @@ export function buildState(hass: HassLike, cfg: CardConfig): CardState {
         subLabel: eddiStatus,
         active: eddiActive,
         complete: eddiAtMaxTemp,
+        boosting: hasStatus(eddiStatus, BOOST_RE),
         tapEntity: cfg.eddi.tap_entity ?? cfg.eddi.power_entity,
       },
       {
@@ -178,6 +191,7 @@ export function buildState(hass: HassLike, cfg: CardConfig): CardState {
         subLabel: readText(hass, cfg.zappi.mode_entity),
         active: zappiW > thr,
         complete: zappiComplete,
+        boosting: !unplugged && hasStatus(zappiStatus, BOOST_RE),
         unplugged,
         tapEntity: cfg.zappi.tap_entity ?? cfg.zappi.power_entity,
       },
@@ -202,6 +216,7 @@ export function buildState(hass: HassLike, cfg: CardConfig): CardState {
         socPct: soc === null ? null : Math.max(0, Math.min(100, soc)),
         active: charging || discharging,
         complete: soc !== null && soc > 98 && !charging,
+        boosting: anyBoosting(hass, cfg.battery.boost_entity),
         tapEntity: cfg.battery.tap_entity ?? cfg.battery.power_entity,
       },
       {

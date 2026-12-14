@@ -233,7 +233,22 @@ class MyenergiFlowCard extends LitElement {
           : nothing
       }
       ${
-        node.complete
+        node.boosting && !node.unplugged
+          ? (() => {
+              const bx = pos.cx + NODE_R * 0.72;
+              const by = pos.cy - NODE_R * 0.72;
+              return svg`
+                <circle cx="${bx}" cy="${by}" r="10"
+                  fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
+                <path d="M ${bx - 4} ${by - 0.5} l 4 -4 4 4 M ${bx - 4} ${by + 4.5} l 4 -4 4 4"
+                  fill="none" stroke="#ffffff" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+              `;
+            })()
+          : nothing
+      }
+      ${
+        node.complete && !node.boosting
           ? svg`
               <circle cx="${pos.cx + NODE_R * 0.72}" cy="${pos.cy - NODE_R * 0.72}" r="10"
                 fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
