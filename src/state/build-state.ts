@@ -50,6 +50,12 @@ function heaterLabel(st: string | undefined): string | undefined {
   return m ? m[1] : undefined;
 }
 
+function isHeld(hass: HassLike, id?: string): boolean {
+  if (!id) return false;
+  const ts = Number(hass.states[id]?.attributes?.timestamp ?? 0);
+  return Number.isFinite(ts) && ts > Date.now() / 1000;
+}
+
 function anyBoosting(hass: HassLike, ids: string | string[] | undefined): boolean {
   if (!ids) return false;
   return (Array.isArray(ids) ? ids : [ids]).some((id) => {
@@ -165,6 +171,7 @@ export function buildState(hass: HassLike, cfg: CardConfig): CardState {
         active: eddiActive,
         complete: eddiAtMaxTemp,
         boosting: hasStatus(eddiStatus, BOOST_RE),
+        held: isHeld(hass, cfg.eddi.controls?.hold_entity),
         heater: eddiActive ? heaterLabel(readText(hass, cfg.eddi.heater_entity)) : undefined,
         tapEntity: cfg.eddi.tap_entity ?? cfg.eddi.power_entity,
       },
@@ -199,6 +206,7 @@ export function buildState(hass: HassLike, cfg: CardConfig): CardState {
         active: zappiW > thr,
         complete: zappiComplete,
         boosting: !unplugged && hasStatus(zappiStatus, BOOST_RE),
+        held: isHeld(hass, cfg.zappi.controls?.hold_entity),
         maxRate:
           !unplugged && zappiW > thr &&
           (hasStatus(readText(hass, cfg.zappi.mode_entity), /\bfast\b/i) ||
@@ -233,6 +241,7 @@ export function buildState(hass: HassLike, cfg: CardConfig): CardState {
         active: charging || discharging,
         complete: soc !== null && soc > 98 && !charging,
         boosting: anyBoosting(hass, cfg.battery.boost_entity),
+        held: isHeld(hass, cfg.battery.controls?.hold_entity),
         tapEntity: cfg.battery.tap_entity ?? cfg.battery.power_entity,
       },
       {

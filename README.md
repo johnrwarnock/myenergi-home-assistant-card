@@ -59,3 +59,30 @@ Tapping solar, home, battery, eddi or zappi opens Home Assistant's more-info dia
 Tapping the centre opens `hub.popup` if set (no browser_mod needed; close with ✕, Escape or tapping outside). Otherwise it runs `hub.tap_action`, so it can navigate to a view, open more-info, or open a popup (e.g. `fire-dom-event` with browser_mod). Set `action: none` to disable it.
 
 Any node you leave out isn't drawn. Power entities in kW are converted automatically. Icons are any `mdi:` icon. Inactive nodes don't show a power reading; the home reading remains visible above its circle. A check appears next to eddi when its status is "Max temp reached", and next to zappi when its `status_entity` reports "Fully charged", "Charge complete", "Completed", or "Charged", and next to the battery when SoC is above 98% and it isn't charging. Up arrows replace the check while a device is boosting: eddi or zappi when their `status_entity` reports "Boosting", and the battery when any `battery.boost_entity` is "on" or reports a boost ("Boost", "Target Charge", "Duration Charging" — libbi's boost modes). A small badge on the top-left of a node shows its mode: the active heater (1 or 2) on eddi while it's heating, from `eddi.heater_entity`; and an up arrow on zappi while it's charging at the maximum rate — Fast mode, boosting, or `zappi.max_rate_entity` in one of `zappi.max_rate_states` (default `Dump`). A crossed-out plug appears next to zappi when `plug_entity` (or `status_entity`) reports "EV Disconnected".
+
+### Controls in the pop-ups
+
+Add `controls` to `zappi`, `eddi` or `battery` to put a control strip at the top of that node's pop-up (the pop-up opens even without a `popup.card`).
+
+```yaml
+zappi:
+  controls:
+    hold_entity: input_datetime.em_manual_hold_zappi   # date + time helper
+    modes: [Eco, Eco+, Fast]                            # charge mode pills
+    boost_amounts: [5, 10, 20]                          # kWh, via myenergi.myenergi_boost
+eddi:
+  controls:
+    hold_entity: input_datetime.em_manual_hold_eddi
+    mode_entity: select.eddi_operating_mode             # On / Stop, and boost target
+    boost_times: [30, 60]                               # minutes, via myenergi.myenergi_eddi_boost
+battery:
+  controls:
+    name: Libbi
+    hold_entity: input_datetime.em_manual_hold_libbi
+    mode_entity: select.libbi_operating_mode            # Normal / Stopped / Export
+    grid_charge_entity: switch.libbi_charge_from_grid   # used for "Charge"
+    dump_block_entity: sensor.battery_soc               # Dump refused at or above...
+    dump_block_above: 95
+```
+
+Every control also sets `hold_entity` to now + `hold_hours` (default 2), or to 2099 when "Hold this setting indefinitely" is ticked, and a hand badge shows on the node while it's held. "Resume auto" sets it to the past. The card only sets the helper: your automations need to skip a device while its helper is in the future, and hand it back when it ends.

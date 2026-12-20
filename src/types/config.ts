@@ -14,6 +14,33 @@ export interface PopupConfig {
   card: Record<string, unknown>;
 }
 
+/**
+ * Control strip at the top of a node's pop-up. Every action also sets
+ * hold_entity (an input_datetime with date + time) to now + hold_hours, or to
+ * 2099 when "hold indefinitely" is ticked, so automations can leave the
+ * device alone while it's on manual.
+ */
+export interface HoldControls {
+  hold_entity?: string;
+  /** Default hold length in hours. Default 2. */
+  hold_hours?: number;
+  /** zappi: modes offered. Default ["Eco", "Eco+", "Fast"]. */
+  modes?: string[];
+  /** zappi: boost buttons in kWh. Default [5, 10, 20]. */
+  boost_amounts?: number[];
+  /** eddi: boost buttons in minutes. Default [30, 60]. */
+  boost_times?: number[];
+  /** eddi / libbi: operating-mode select. */
+  mode_entity?: string;
+  /** libbi: charge-from-grid switch, used for "Charge". */
+  grid_charge_entity?: string;
+  /** libbi: block Dump (Export) when this sensor is at or above dump_block_above. */
+  dump_block_entity?: string;
+  dump_block_above?: number;
+  /** libbi: heading over the buttons. Default "Libbi". */
+  name?: string;
+}
+
 export interface NodeConfig {
   power_entity?: string;
   /**
@@ -28,6 +55,8 @@ export interface NodeConfig {
   tap_entity?: string;
   name?: string;
   icon?: string;
+  /** zappi / eddi / battery: control strip in the pop-up. */
+  controls?: HoldControls;
 }
 
 export interface CardConfig {

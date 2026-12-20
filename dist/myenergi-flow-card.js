@@ -75,6 +75,7 @@ const COLORS = {
     home: "#F91CDF",
     battery: "#FF9234",
     leafGreen: "#55FF00",
+    text: "#ffffff",
     muted: "#cecdcd",
     dim: "#6b6b6b",
     spokeTrack: "rgba(255,255,255,0.12)",
@@ -169,6 +170,8 @@ const cardStyles = i$3 `
   @media (prefers-reduced-motion: reduce) {
     line { animation: none !important; }
   }
+  .held-icon { width: 14px; height: 14px; display: flex; align-items: center; justify-content: center; color: #fff; }
+  .held-icon ha-icon { --mdc-icon-size: 12px; display: flex; }
 `;
 
 /**
@@ -369,6 +372,12 @@ function heaterLabel(st) {
     const m = st?.match(/([12])\s*$/);
     return m ? m[1] : undefined;
 }
+function isHeld(hass, id) {
+    if (!id)
+        return false;
+    const ts = Number(hass.states[id]?.attributes?.timestamp ?? 0);
+    return Number.isFinite(ts) && ts > Date.now() / 1000;
+}
 function anyBoosting(hass, ids) {
     if (!ids)
         return false;
@@ -470,6 +479,7 @@ function buildState(hass, cfg) {
             active: eddiActive,
             complete: eddiAtMaxTemp,
             boosting: hasStatus(eddiStatus, BOOST_RE),
+            held: isHeld(hass, cfg.eddi.controls?.hold_entity),
             heater: eddiActive ? heaterLabel(readText(hass, cfg.eddi.heater_entity)) : undefined,
             tapEntity: cfg.eddi.tap_entity ?? cfg.eddi.power_entity,
         }, {
@@ -495,6 +505,7 @@ function buildState(hass, cfg) {
             active: zappiW > thr,
             complete: zappiComplete,
             boosting: !unplugged && hasStatus(zappiStatus, BOOST_RE),
+            held: isHeld(hass, cfg.zappi.controls?.hold_entity),
             maxRate: !unplugged && zappiW > thr &&
                 (hasStatus(readText(hass, cfg.zappi.mode_entity), /\bfast\b/i) ||
                     hasStatus(zappiStatus, BOOST_RE) ||
@@ -524,6 +535,7 @@ function buildState(hass, cfg) {
             active: charging || discharging,
             complete: soc !== null && soc > 98 && !charging,
             boosting: anyBoosting(hass, cfg.battery.boost_entity),
+            held: isHeld(hass, cfg.battery.controls?.hold_entity),
             tapEntity: cfg.battery.tap_entity ?? cfg.battery.power_entity,
         }, {
             node: "battery",
@@ -591,6 +603,374 @@ const DUMMY_HASS = {
     },
 };
 
+/** Far-future timestamp used for "hold indefinitely" (2099-12-31). */
+const INDEFINITE_TS = 4102358400;
+/** A hold further away than this counts as indefinite. */
+const INDEFINITE_AFTER_S = 30 * 86400;
+const MODE_DEBOUNCE_MS = 1500;
+/** Text colour that reads on each device's fill. */
+const ON_COLOUR = {
+    zappi: "#ffffff",
+    eddi: "#0c3a46",
+    battery: "#4a2306",
+};
+/**
+ * Control strip shown at the top of a node's pop-up: zappi charge mode and
+ * boost, eddi boost and stop, libbi normal / charge / dump / stop. Every
+ * action puts the device on a manual hold (input_datetime) so the energy
+ * manager leaves it alone — for the default hold, or indefinitely.
+ */
+class MyenergiDeviceControls extends i {
+    constructor() {
+        super(...arguments);
+        this.hass = null;
+        this.config = null;
+        this.device = "zappi";
+        this._indefinite = false;
+        this._pending = null;
+        this._pendingSince = 0;
+        this._error = "";
+        this._note = "";
+        this._heater = null;
+    }
+    // ---------------------------------------------------------------- helpers
+    get _ctl() {
+        return this.config?.[this.device]?.controls;
+    }
+    _st(id) {
+        if (!id || !this.hass)
+            return undefined;
+        const s = this.hass.states[id]?.state;
+        return s === "unavailable" || s === "unknown" ? undefined : s;
+    }
+    _holdTs() {
+        const id = this._ctl?.hold_entity;
+        const ts = id ? Number(this.hass?.states[id]?.attributes?.timestamp ?? 0) : 0;
+        return Number.isFinite(ts) ? ts : 0;
+    }
+    _held() {
+        return this._holdTs() > Date.now() / 1000;
+    }
+    _holdHours() {
+        return this._ctl?.hold_hours ?? 2;
+    }
+    willUpdate(changed) {
+        if (changed.has("hass") && this.hass) {
+            // keep the checkbox in step with an indefinite hold set elsewhere
+            if (this._held())
+                this._indefinite = this._holdTs() - Date.now() / 1000 > INDEFINITE_AFTER_S;
+            if (this._heater === null && this.device === "eddi") {
+                const h = this._st(this.config?.eddi?.heater_entity);
+                this._heater = h && /2\s*$/.test(h) ? "Heater 2" : "Heater 1";
+            }
+            // clear the optimistic highlight once the device reports, or after 45 s
+            if (this._pending && (this._current() === this._pending || Date.now() - this._pendingSince > 45000)) {
+                this._pending = null;
+            }
+        }
+    }
+    async _call(domain, service, data) {
+        await this.hass.callService(domain, service, data);
+    }
+    async _setHold() {
+        const id = this._ctl?.hold_entity;
+        if (!id)
+            return;
+        const ts = this._indefinite ? INDEFINITE_TS : Math.floor(Date.now() / 1000 + this._holdHours() * 3600);
+        await this._call("input_datetime", "set_datetime", { entity_id: id, timestamp: ts });
+    }
+    async _resume() {
+        const id = this._ctl?.hold_entity;
+        if (!id)
+            return;
+        this._error = "";
+        this._note = "";
+        try {
+            await this._call("input_datetime", "set_datetime", { entity_id: id, timestamp: Math.floor(Date.now() / 1000) - 60 });
+        }
+        catch (e) {
+            this._error = `Couldn't resume: ${e.message}`;
+        }
+    }
+    async _toggleIndefinite(e) {
+        this._indefinite = e.target.checked;
+        // already on hold: apply the change straight away
+        if (this._held()) {
+            try {
+                await this._setHold();
+            }
+            catch (err) {
+                this._error = err.message;
+            }
+        }
+    }
+    /** Run an action, then put the device on hold. */
+    async _act(pending, fn, note = "") {
+        this._error = "";
+        this._note = note;
+        if (pending) {
+            this._pending = pending;
+            this._pendingSince = Date.now();
+        }
+        try {
+            await this._setHold();
+            await fn();
+        }
+        catch (e) {
+            this._pending = null;
+            this._note = "";
+            this._error = `Didn't go through: ${e.message}`;
+        }
+    }
+    // ------------------------------------------------------------ current mode
+    _current() {
+        if (this.device === "zappi")
+            return this._st(this.config?.zappi?.mode_entity);
+        if (this.device === "eddi")
+            return this._st(this._ctl?.mode_entity);
+        const mode = this._st(this._ctl?.mode_entity);
+        if (mode === "Export")
+            return "Dump";
+        if (mode === "Stopped")
+            return "Stop";
+        if (mode === "Normal")
+            return this._st(this._ctl?.grid_charge_entity) === "on" ? "Charge" : "Normal";
+        return undefined;
+    }
+    _pillClass(value) {
+        if (this._pending)
+            return this._pending === value ? "pill pending" : "pill";
+        return this._current() === value ? "pill on" : "pill";
+    }
+    // ----------------------------------------------------------------- zappi
+    _zappiMode(mode) {
+        const entity = this.config?.zappi?.mode_entity;
+        if (!entity)
+            return;
+        this._pending = mode;
+        this._pendingSince = Date.now();
+        this._error = "";
+        window.clearTimeout(this._modeTimer);
+        // only the last tap in a quick run is written to the zappi
+        this._modeTimer = window.setTimeout(() => {
+            if (this._st(entity) === mode) {
+                this._pending = null;
+                return;
+            }
+            void this._act(mode, () => this._call("select", "select_option", { entity_id: entity, option: mode }));
+        }, MODE_DEBOUNCE_MS);
+    }
+    _zappiBoost(kwh) {
+        const entity = this.config?.zappi?.mode_entity;
+        if (!entity)
+            return;
+        void this._act(null, () => this._call("myenergi", "myenergi_boost", { entity_id: entity, amount: kwh }), `Boost of ${kwh} kWh sent`);
+    }
+    _zappiStopBoost() {
+        const entity = this.config?.zappi?.mode_entity;
+        if (!entity)
+            return;
+        void this._act(null, () => this._call("myenergi", "myenergi_stop_boost", { entity_id: entity }), "Boost stopped");
+    }
+    _renderZappi() {
+        const modes = this._ctl?.modes ?? ["Eco", "Eco+", "Fast"];
+        const amounts = this._ctl?.boost_amounts ?? [5, 10, 20];
+        const boosting = /boost/i.test(this._st(this.config?.zappi?.status_entity) ?? "");
+        return b `
+      <div class="lbl">Charge mode</div>
+      <div class="row" role="group" aria-label="Charge mode">
+        ${modes.map((m) => b `<button class=${this._pillClass(m)} aria-pressed=${this._current() === m}
+          @click=${() => this._zappiMode(m)}>${m}</button>`)}
+      </div>
+      <div class="lbl">Boost</div>
+      <div class="row">
+        ${amounts.map((a) => b `<button class="chip" @click=${() => this._zappiBoost(a)}>+${a} kWh</button>`)}
+        ${boosting ? b `<button class="chip ghost" @click=${() => this._zappiStopBoost()}>Stop boost</button>` : A}
+      </div>`;
+    }
+    // ------------------------------------------------------------------ eddi
+    _eddiBoost(minutes) {
+        const entity = this._ctl?.mode_entity;
+        const heater = this._heater ?? "Heater 1";
+        if (!entity)
+            return;
+        void this._act(null, async () => {
+            if (this._st(entity) !== "Normal")
+                await this._call("select", "select_option", { entity_id: entity, option: "Normal" });
+            await this._call("myenergi", "myenergi_eddi_boost", { entity_id: entity, target: heater, time: minutes });
+        }, `Boosting ${heater.toLowerCase()} for ${minutes} min`);
+    }
+    _eddiMode(mode) {
+        const entity = this._ctl?.mode_entity;
+        if (!entity || this._st(entity) === mode)
+            return;
+        void this._act(mode, () => this._call("select", "select_option", { entity_id: entity, option: mode }));
+    }
+    _renderEddi() {
+        const times = this._ctl?.boost_times ?? [30, 60];
+        const heaters = ["Heater 1", "Heater 2"];
+        const cur = this._current();
+        const cls = (v) => (this._pending ? (this._pending === v ? "pill pending" : "pill") : cur === v ? "pill on" : "pill");
+        return b `
+      <div class="lbl">Boost</div>
+      <div class="row">
+        ${heaters.map((h) => b `<button class=${this._heater === h ? "pill on" : "pill"} aria-pressed=${this._heater === h}
+          @click=${() => (this._heater = h)}>${h}</button>`)}
+      </div>
+      <div class="row" style="margin-top:6px">
+        ${times.map((t) => b `<button class="chip" @click=${() => this._eddiBoost(t)}>${t} min</button>`)}
+      </div>
+      <div class="lbl">Diverting</div>
+      <div class="row" role="group" aria-label="Diverting">
+        <button class=${cls("Normal")} aria-pressed=${cur === "Normal"} @click=${() => this._eddiMode("Normal")}>On</button>
+        <button class=${cls("Stopped")} aria-pressed=${cur === "Stopped"} @click=${() => this._eddiMode("Stopped")}>Stop</button>
+      </div>`;
+    }
+    // ----------------------------------------------------------------- libbi
+    _dumpBlocked() {
+        const c = this._ctl;
+        const soc = parseFloat(this._st(c?.dump_block_entity) ?? "");
+        if (!Number.isFinite(soc))
+            return { blocked: false, soc: null };
+        return { blocked: soc >= (c?.dump_block_above ?? 95), soc };
+    }
+    _libbi(choice) {
+        const c = this._ctl;
+        const mode = c?.mode_entity;
+        const grid = c?.grid_charge_entity;
+        if (!mode)
+            return;
+        if (choice === "Dump") {
+            const { blocked, soc } = this._dumpBlocked();
+            if (blocked) {
+                this._note = "";
+                this._error = `Dump is off while the BYD is at ${Math.round(soc)}% (limit ${c?.dump_block_above ?? 95}%).`;
+                return;
+            }
+        }
+        if (this._current() === choice)
+            return;
+        const wantMode = choice === "Dump" ? "Export" : choice === "Stop" ? "Stopped" : "Normal";
+        const wantGrid = choice === "Charge" ? "on" : "off";
+        void this._act(choice, async () => {
+            // grid charge off first so the Libbi never sees Export + grid charge together
+            if (grid && wantGrid === "off" && this._st(grid) === "on")
+                await this._call("switch", "turn_off", { entity_id: grid });
+            if (this._st(mode) !== wantMode)
+                await this._call("select", "select_option", { entity_id: mode, option: wantMode });
+            if (grid && wantGrid === "on" && this._st(grid) !== "on")
+                await this._call("switch", "turn_on", { entity_id: grid });
+        });
+    }
+    _renderLibbi() {
+        const opts = ["Normal", "Charge", "Dump", "Stop"];
+        const { blocked, soc } = this._dumpBlocked();
+        return b `
+      <div class="lbl">${this._ctl?.name ?? "Libbi"}</div>
+      <div class="row" role="group" aria-label="Libbi mode">
+        ${opts.map((o) => b `<button class=${this._pillClass(o) + (o === "Dump" && blocked ? " ghost" : "")}
+          aria-pressed=${this._current() === o} @click=${() => this._libbi(o)}>${o}</button>`)}
+      </div>
+      ${blocked ? b `<div class="msg">Dump unavailable – BYD at ${Math.round(soc)}%</div>` : A}`;
+    }
+    // ----------------------------------------------------------------- render
+    _renderHold() {
+        if (!this._ctl?.hold_entity)
+            return A;
+        const held = this._held();
+        const ts = this._holdTs();
+        const indefinite = held && ts - Date.now() / 1000 > INDEFINITE_AFTER_S;
+        const until = new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        const hrs = this._holdHours();
+        return b `
+      <div class="hold">
+        <div class="status">
+          <ha-icon icon=${held ? "mdi:hand-back-right" : "mdi:autorenew"}></ha-icon>
+          <span>${held ? (indefinite ? "Manual – held indefinitely" : `Manual until ${until}`) : "Automatic"}</span>
+          ${held ? b `<a role="button" tabindex="0" @click=${() => this._resume()}
+            @keydown=${(e) => { if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            void this._resume();
+        } }}>Resume auto</a>` : A}
+        </div>
+        <label class="check">
+          <input type="checkbox" .checked=${this._indefinite} @change=${(e) => this._toggleIndefinite(e)} />
+          Hold this setting indefinitely
+        </label>
+        <div class="explain">If it isn't held, it goes back to automatic after ${hrs} hour${hrs === 1 ? "" : "s"}.</div>
+      </div>`;
+    }
+    render() {
+        if (!this.hass || !this._ctl)
+            return A;
+        const dev = this.device;
+        const colour = dev === "battery" ? COLORS.battery : COLORS[dev];
+        const body = dev === "zappi" ? this._renderZappi() : dev === "eddi" ? this._renderEddi() : this._renderLibbi();
+        return b `
+      <div style="--dev:${colour};--on:${ON_COLOUR[dev]}">
+        ${body}
+        ${this._error ? b `<div class="msg err" role="alert">${this._error}</div>`
+            : this._note ? b `<div class="msg" aria-live="polite">${this._note}</div>` : A}
+        ${this._renderHold()}
+      </div>`;
+    }
+}
+MyenergiDeviceControls.styles = i$3 `
+    :host { display: block; padding: 0 8px 12px; font-family: var(--paper-font-body1_-_font-family, sans-serif); }
+    .lbl { font-size: 12px; color: var(--secondary-text-color, #cecdcd); margin: 10px 0 6px; }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; }
+    button.pill, button.chip {
+      font: inherit; font-size: 13px; cursor: pointer; border-radius: 999px;
+      padding: 7px 14px; line-height: 1; color: var(--primary-text-color, #fff);
+      background: transparent; border: 1.5px solid rgba(255, 255, 255, 0.22);
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button.chip { background: rgba(255, 255, 255, 0.08); border-color: transparent; }
+    button:focus-visible { outline: 2px solid var(--dev); outline-offset: 2px; }
+    button.on { background: var(--dev); border-color: var(--dev); color: var(--on); }
+    button.pending { border-color: var(--dev); border-style: dashed; }
+    button.ghost { border-style: dashed; color: var(--secondary-text-color, #cecdcd); }
+    .hold { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+    .status { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+    .status ha-icon { --mdc-icon-size: 16px; color: var(--dev); }
+    .status a { color: var(--dev); cursor: pointer; text-decoration: underline; margin-left: auto; }
+    label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 8px; cursor: pointer; }
+    label.check input { accent-color: var(--dev); width: 16px; height: 16px; margin: 0; }
+    .explain { font-size: 12px; color: var(--secondary-text-color, #cecdcd); margin: 4px 0 0 24px; }
+    .msg { font-size: 12px; margin-top: 8px; color: var(--secondary-text-color, #cecdcd); }
+    .msg.err { color: #f91561; }
+  `;
+__decorate([
+    n({ attribute: false })
+], MyenergiDeviceControls.prototype, "hass", void 0);
+__decorate([
+    n({ attribute: false })
+], MyenergiDeviceControls.prototype, "config", void 0);
+__decorate([
+    n()
+], MyenergiDeviceControls.prototype, "device", void 0);
+__decorate([
+    r()
+], MyenergiDeviceControls.prototype, "_indefinite", void 0);
+__decorate([
+    r()
+], MyenergiDeviceControls.prototype, "_pending", void 0);
+__decorate([
+    r()
+], MyenergiDeviceControls.prototype, "_pendingSince", void 0);
+__decorate([
+    r()
+], MyenergiDeviceControls.prototype, "_error", void 0);
+__decorate([
+    r()
+], MyenergiDeviceControls.prototype, "_note", void 0);
+__decorate([
+    r()
+], MyenergiDeviceControls.prototype, "_heater", void 0);
+if (!customElements.get("myenergi-device-controls")) {
+    customElements.define("myenergi-device-controls", MyenergiDeviceControls);
+}
+
 function formatPower(w) {
     const abs = Math.abs(w);
     return `${(abs / 1000).toFixed(1)} kW`;
@@ -602,6 +982,7 @@ class MyenergiFlowCard extends i {
         this._config = null;
         this._popup = null;
         this._popupCard = null;
+        this._popupControls = null;
         this._popupKey = (e) => { if (e.key === "Escape")
             this._closePopup(); };
     }
@@ -624,6 +1005,8 @@ class MyenergiFlowCard extends i {
         // keep the pop-up's card live even when the flow card itself doesn't re-render
         if (this._popupCard && changed.has("hass"))
             this._popupCard.hass = this.hass;
+        if (this._popupControls && changed.has("hass"))
+            this._popupControls.hass = this.hass;
         if (changed.has("_config") || !this._config)
             return true;
         const oldHass = changed.get("hass");
@@ -640,7 +1023,9 @@ class MyenergiFlowCard extends i {
             c.battery?.power_entity, c.battery?.soc_entity,
             c.grid?.power_entity,
             c.zappi?.power_entity, c.zappi?.mode_entity, c.zappi?.status_entity, c.zappi?.plug_entity,
-            c.eddi?.power_entity, c.eddi?.status_entity,
+            c.eddi?.power_entity, c.eddi?.status_entity, c.eddi?.heater_entity,
+            c.zappi?.max_rate_entity, c.battery?.boost_entity,
+            c.zappi?.controls?.hold_entity, c.eddi?.controls?.hold_entity, c.battery?.controls?.hold_entity,
         ].filter((x) => !!x);
     }
     /** Open HA's more-info dialog (current value + history graph) for an entity. */
@@ -656,15 +1041,24 @@ class MyenergiFlowCard extends i {
         this._closePopup();
     }
     /** Build the configured card with HA's own helpers and show it in a modal on <body>. */
-    async _openPopup(popup) {
+    async _openPopup(popup, device) {
         if (this._popup)
             return;
         const loader = window.loadCardHelpers;
         if (!loader)
             return;
         const helpers = await loader();
-        const cardEl = helpers.createCardElement(popup.card);
-        cardEl.hass = this.hass;
+        const cardEl = popup.card ? helpers.createCardElement(popup.card) : null;
+        if (cardEl)
+            cardEl.hass = this.hass;
+        let controls = null;
+        if (device && this._config?.[device]?.controls) {
+            const el = document.createElement("myenergi-device-controls");
+            el.config = this._config;
+            el.device = device;
+            el.hass = this.hass;
+            controls = el;
+        }
         const overlay = document.createElement("div");
         overlay.setAttribute("role", "dialog");
         overlay.setAttribute("aria-modal", "true");
@@ -689,7 +1083,11 @@ class MyenergiFlowCard extends i {
             "background:none;border:0;color:inherit;font-size:20px;cursor:pointer;padding:4px 8px;";
         close.addEventListener("click", () => this._closePopup());
         head.append(title, close);
-        panel.append(head, cardEl);
+        panel.append(head);
+        if (controls)
+            panel.append(controls);
+        if (cardEl)
+            panel.append(cardEl);
         overlay.append(panel);
         overlay.addEventListener("click", (e) => { if (e.target === overlay)
             this._closePopup(); });
@@ -697,12 +1095,14 @@ class MyenergiFlowCard extends i {
         document.body.append(overlay);
         this._popup = overlay;
         this._popupCard = cardEl;
+        this._popupControls = controls;
         close.focus();
     }
     _closePopup() {
         this._popup?.remove();
         this._popup = null;
         this._popupCard = null;
+        this._popupControls = null;
         document.removeEventListener("keydown", this._popupKey);
     }
     /** Centre tap: built-in pop-up if configured, else HA's own action handler. */
@@ -729,11 +1129,14 @@ class MyenergiFlowCard extends i {
         if (!this.hass)
             return body;
         // Node tap: built-in pop-up if configured, else more-info for tap_entity / power_entity.
-        const popup = this._config?.[node.id]?.popup;
+        const nodeCfg = this._config?.[node.id];
+        const popup = nodeCfg?.popup;
         const tapEntity = node.tapEntity;
+        const device = node.id === "zappi" || node.id === "eddi" || node.id === "battery" ? node.id : undefined;
+        const hasControls = !!(device && nodeCfg?.controls);
         let open;
-        if (popup?.card) {
-            open = () => void this._openPopup({ ...popup, title: popup.title ?? node.label });
+        if (popup?.card || hasControls) {
+            open = () => void this._openPopup({ ...popup, title: popup?.title ?? node.label }, device);
         }
         else if (tapEntity) {
             open = () => this._openMoreInfo(tapEntity);
@@ -742,7 +1145,7 @@ class MyenergiFlowCard extends i {
             return body;
         }
         return w `
-      <g class="tappable" role="button" tabindex="0" aria-label="${popup?.card ? node.label : `${node.label} power history`}"
+      <g class="tappable" role="button" tabindex="0" aria-label="${popup?.card || hasControls ? node.label : `${node.label} power history`}"
         @click=${open}
         @keydown=${(e) => {
             if (e.key === "Enter" || e.key === " ") {
@@ -792,6 +1195,15 @@ class MyenergiFlowCard extends i {
       ${node.id === "home" || node.active
             ? w `<text x="${pos.cx}" y="${powerY}" text-anchor="middle"
               font-size="14.95" font-weight="400" fill="${valueColour}">${formatPower(node.powerW)}</text>`
+            : A}
+      ${node.held
+            ? w `
+              <circle cx="${pos.cx - NODE_R * 0.72}" cy="${pos.cy + NODE_R * 0.72}" r="10"
+                fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
+              <foreignObject x="${pos.cx - NODE_R * 0.72 - 7}" y="${pos.cy + NODE_R * 0.72 - 7}" width="14" height="14">
+                <div xmlns="http://www.w3.org/1999/xhtml" class="held-icon"><ha-icon icon="mdi:hand-back-right"></ha-icon></div>
+              </foreignObject>
+            `
             : A}
       ${node.heater || node.maxRate
             ? (() => {

@@ -17,6 +17,8 @@ export interface NodeDef {
   heater?: string;
   /** zappi only: charging at the maximum rate (Fast, boost, or a configured max-rate state) */
   maxRate?: boolean;
+  /** On manual hold from the card's controls */
+  held?: boolean;
   /** zappi only: no car plugged in */
   unplugged?: boolean;
   /** Entity whose more-info dialog opens when the node is tapped */

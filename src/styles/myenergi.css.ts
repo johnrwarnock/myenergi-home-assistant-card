@@ -79,4 +79,6 @@ export const cardStyles = css`
   @media (prefers-reduced-motion: reduce) {
     line { animation: none !important; }
   }
+  .held-icon { width: 14px; height: 14px; display: flex; align-items: center; justify-content: center; color: #fff; }
+  .held-icon ha-icon { --mdc-icon-size: 12px; display: flex; }
 `;

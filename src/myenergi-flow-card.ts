@@ -11,6 +11,7 @@ import { leafIcon, M2_DEFAULT_ICONS, m2NodeIcon } from "./icons/icons.js";
 import { buildState } from "./state/build-state.js";
 import type { HassLike } from "./state/build-state.js";
 import { DUMMY_CONFIG, DUMMY_HASS } from "./state/dummy-state.js";
+import "./controls/device-controls.js";
 import type { CardConfig, NodeConfig, PopupConfig } from "./types/config.js";
 import type { CardState, NodeDef } from "./types/flow.js";
 
@@ -32,6 +33,7 @@ class MyenergiFlowCard extends LitElement {
   @state() private _config: CardConfig | null = null;
   private _popup: HTMLElement | null = null;
   private _popupCard: (HTMLElement & { hass?: unknown }) | null = null;
+  private _popupControls: (HTMLElement & { hass?: unknown }) | null = null;
   private _popupKey = (e: KeyboardEvent) => { if (e.key === "Escape") this._closePopup(); };
 
   setConfig(config: CardConfig) {
@@ -55,6 +57,7 @@ class MyenergiFlowCard extends LitElement {
   protected shouldUpdate(changed: Map<string, unknown>): boolean {
     // keep the pop-up's card live even when the flow card itself doesn't re-render
     if (this._popupCard && changed.has("hass")) this._popupCard.hass = this.hass;
+    if (this._popupControls && changed.has("hass")) this._popupControls.hass = this.hass;
     if (changed.has("_config") || !this._config) return true;
     const oldHass = changed.get("hass") as HassLike | undefined;
     if (!oldHass || !this.hass) return true;
@@ -70,7 +73,9 @@ class MyenergiFlowCard extends LitElement {
       c.battery?.power_entity, c.battery?.soc_entity,
       c.grid?.power_entity,
       c.zappi?.power_entity, c.zappi?.mode_entity, c.zappi?.status_entity, c.zappi?.plug_entity,
-      c.eddi?.power_entity, c.eddi?.status_entity,
+      c.eddi?.power_entity, c.eddi?.status_entity, c.eddi?.heater_entity,
+      c.zappi?.max_rate_entity, c.battery?.boost_entity as string | undefined,
+      c.zappi?.controls?.hold_entity, c.eddi?.controls?.hold_entity, c.battery?.controls?.hold_entity,
     ].filter((x): x is string => !!x);
   }
 
@@ -91,15 +96,24 @@ class MyenergiFlowCard extends LitElement {
   }
 
   /** Build the configured card with HA's own helpers and show it in a modal on <body>. */
-  private async _openPopup(popup: PopupConfig) {
+  private async _openPopup(popup: Partial<PopupConfig>, device?: "zappi" | "eddi" | "battery") {
     if (this._popup) return;
     const loader = (window as unknown as { loadCardHelpers?: () => Promise<{
       createCardElement: (c: Record<string, unknown>) => HTMLElement & { hass?: unknown };
     }> }).loadCardHelpers;
     if (!loader) return;
     const helpers = await loader();
-    const cardEl = helpers.createCardElement(popup.card);
-    cardEl.hass = this.hass;
+    const cardEl = popup.card ? helpers.createCardElement(popup.card) : null;
+    if (cardEl) cardEl.hass = this.hass;
+    type ControlsEl = HTMLElement & { hass?: unknown; config?: unknown; device?: string };
+    let controls: ControlsEl | null = null;
+    if (device && this._config?.[device]?.controls) {
+      const el = document.createElement("myenergi-device-controls") as ControlsEl;
+      el.config = this._config;
+      el.device = device;
+      el.hass = this.hass;
+      controls = el;
+    }
 
     const overlay = document.createElement("div");
     overlay.setAttribute("role", "dialog");
@@ -125,13 +139,16 @@ class MyenergiFlowCard extends LitElement {
       "background:none;border:0;color:inherit;font-size:20px;cursor:pointer;padding:4px 8px;";
     close.addEventListener("click", () => this._closePopup());
     head.append(title, close);
-    panel.append(head, cardEl);
+    panel.append(head);
+    if (controls) panel.append(controls);
+    if (cardEl) panel.append(cardEl);
     overlay.append(panel);
     overlay.addEventListener("click", (e) => { if (e.target === overlay) this._closePopup(); });
     document.addEventListener("keydown", this._popupKey);
     document.body.append(overlay);
     this._popup = overlay;
     this._popupCard = cardEl;
+    this._popupControls = controls;
     close.focus();
   }
 
@@ -139,6 +156,7 @@ class MyenergiFlowCard extends LitElement {
     this._popup?.remove();
     this._popup = null;
     this._popupCard = null;
+    this._popupControls = null;
     document.removeEventListener("keydown", this._popupKey);
   }
 
@@ -167,18 +185,21 @@ class MyenergiFlowCard extends LitElement {
     const body = this._renderNodeBody(node, pos);
     if (!this.hass) return body;
     // Node tap: built-in pop-up if configured, else more-info for tap_entity / power_entity.
-    const popup = (this._config?.[node.id] as NodeConfig | undefined)?.popup;
+    const nodeCfg = this._config?.[node.id] as NodeConfig | undefined;
+    const popup = nodeCfg?.popup;
     const tapEntity = node.tapEntity;
+    const device = node.id === "zappi" || node.id === "eddi" || node.id === "battery" ? node.id : undefined;
+    const hasControls = !!(device && nodeCfg?.controls);
     let open: () => void;
-    if (popup?.card) {
-      open = () => void this._openPopup({ ...popup, title: popup.title ?? node.label });
+    if (popup?.card || hasControls) {
+      open = () => void this._openPopup({ ...popup, title: popup?.title ?? node.label }, device);
     } else if (tapEntity) {
       open = () => this._openMoreInfo(tapEntity);
     } else {
       return body;
     }
     return svg`
-      <g class="tappable" role="button" tabindex="0" aria-label="${popup?.card ? node.label : `${node.label} power history`}"
+      <g class="tappable" role="button" tabindex="0" aria-label="${popup?.card || hasControls ? node.label : `${node.label} power history`}"
         @click=${open}
         @keydown=${(e: KeyboardEvent) => {
           if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
@@ -230,6 +251,17 @@ class MyenergiFlowCard extends LitElement {
         node.id === "home" || node.active
           ? svg`<text x="${pos.cx}" y="${powerY}" text-anchor="middle"
               font-size="14.95" font-weight="400" fill="${valueColour}">${formatPower(node.powerW)}</text>`
+          : nothing
+      }
+      ${
+        node.held
+          ? svg`
+              <circle cx="${pos.cx - NODE_R * 0.72}" cy="${pos.cy + NODE_R * 0.72}" r="10"
+                fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
+              <foreignObject x="${pos.cx - NODE_R * 0.72 - 7}" y="${pos.cy + NODE_R * 0.72 - 7}" width="14" height="14">
+                <div xmlns="http://www.w3.org/1999/xhtml" class="held-icon"><ha-icon icon="mdi:hand-back-right"></ha-icon></div>
+              </foreignObject>
+            `
           : nothing
       }
       ${
