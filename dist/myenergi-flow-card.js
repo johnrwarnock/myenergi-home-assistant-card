@@ -216,6 +216,17 @@ function chevDuration(powerW, speed) {
         return 6;
     return Math.max(0.6, Math.min(3, 7500 / abs));
 }
+/** Chevrons on a spoke: 1–2 for light flows, rising to a maximum of 4. */
+function chevCount(powerW) {
+    const abs = Math.abs(powerW);
+    if (abs < 300)
+        return 1;
+    if (abs < 1500)
+        return 2;
+    if (abs < 5000)
+        return 3;
+    return 4;
+}
 function spokeWidth(powerW) {
     return Math.min(8, 2 + Math.sqrt(Math.max(0, powerW) / 1000) * 2);
 }
@@ -240,6 +251,7 @@ function renderSpokes(spokes, positions, animSpeed = "auto") {
         const dur = chevDuration(spoke.powerW, animSpeed);
         const isActive = spoke.direction !== "idle" && dur > 0;
         const width = spokeWidth(spoke.powerW);
+        const count = chevCount(spoke.powerW);
         return w `
       <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
         stroke="${COLORS.spokeTrack}" stroke-width="2" stroke-linecap="round"/>
@@ -247,11 +259,11 @@ function renderSpokes(spokes, positions, animSpeed = "auto") {
             ? w `
               <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
                 stroke="${spoke.chevronColor}" stroke-width="${width}" stroke-linecap="round" opacity="0.45"/>
-              ${[0, 1, 2].map((index) => w `
+              ${Array.from({ length: count }, (_, i) => i).map((index) => w `
                   <g>
                     <animateMotion
                       dur="${dur}s"
-                      begin="${(-dur * index) / 3}s"
+                      begin="${(-dur * index) / count}s"
                       repeatCount="indefinite"
                       rotate="auto"
                       path="M ${x1} ${y1} L ${x2} ${y2}"/>
