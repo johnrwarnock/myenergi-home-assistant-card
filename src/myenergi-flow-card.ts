@@ -233,6 +233,27 @@ class MyenergiFlowCard extends LitElement {
           : nothing
       }
       ${
+        node.heater || node.maxRate
+          ? (() => {
+              // Mode badge, top-left: heater number on eddi, max-rate arrow on zappi.
+              const bx = pos.cx - NODE_R * 0.72;
+              const by = pos.cy - NODE_R * 0.72;
+              return svg`
+                <circle cx="${bx}" cy="${by}" r="10"
+                  fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
+                ${
+                  node.heater
+                    ? svg`<text x="${bx}" y="${by + 4}" text-anchor="middle"
+                        font-size="11.5" font-weight="600" fill="#ffffff">${node.heater}</text>`
+                    : svg`<path d="M ${bx} ${by + 4.5} V ${by - 4} M ${bx - 3.5} ${by - 0.5} L ${bx} ${by - 4} L ${bx + 3.5} ${by - 0.5}"
+                        fill="none" stroke="#ffffff" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round"/>`
+                }
+              `;
+            })()
+          : nothing
+      }
+      ${
         node.boosting && !node.unplugged
           ? (() => {
               const bx = pos.cx + NODE_R * 0.72;

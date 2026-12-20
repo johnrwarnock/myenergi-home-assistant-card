@@ -364,6 +364,11 @@ function hasStatus(status, pattern) {
 const BOOST_RE = /\bboost(?:ing|ed)?\b/i;
 /** libbi reports its boost modes as "Target Charge" / "Duration Charging". */
 const BATTERY_BOOST_RE = /\bboost(?:ing|ed)?\b|\btarget\s+charg(?:e|ing)\b|\bduration\s+charg(?:e|ing)\b/i;
+/** "1", "2", "Heater 2", "tank 1" → "1" / "2"; anything else → undefined */
+function heaterLabel(st) {
+    const m = st?.match(/([12])\s*$/);
+    return m ? m[1] : undefined;
+}
 function anyBoosting(hass, ids) {
     if (!ids)
         return false;
@@ -465,6 +470,7 @@ function buildState(hass, cfg) {
             active: eddiActive,
             complete: eddiAtMaxTemp,
             boosting: hasStatus(eddiStatus, BOOST_RE),
+            heater: eddiActive ? heaterLabel(readText(hass, cfg.eddi.heater_entity)) : undefined,
             tapEntity: cfg.eddi.tap_entity ?? cfg.eddi.power_entity,
         }, {
             node: "eddi",
@@ -489,6 +495,14 @@ function buildState(hass, cfg) {
             active: zappiW > thr,
             complete: zappiComplete,
             boosting: !unplugged && hasStatus(zappiStatus, BOOST_RE),
+            maxRate: !unplugged && zappiW > thr &&
+                (hasStatus(readText(hass, cfg.zappi.mode_entity), /\bfast\b/i) ||
+                    hasStatus(zappiStatus, BOOST_RE) ||
+                    (() => {
+                        const st = readText(hass, cfg.zappi.max_rate_entity);
+                        const want = cfg.zappi.max_rate_states ?? ["Dump"];
+                        return !!st && want.some((w) => w.toLowerCase() === st.toLowerCase());
+                    })()),
             unplugged,
             tapEntity: cfg.zappi.tap_entity ?? cfg.zappi.power_entity,
         }, { node: "zappi", powerW: zappiW, direction: idleOut(zappiW), chevronColor: mixColour });
@@ -778,6 +792,23 @@ class MyenergiFlowCard extends i {
       ${node.id === "home" || node.active
             ? w `<text x="${pos.cx}" y="${powerY}" text-anchor="middle"
               font-size="14.95" font-weight="400" fill="${valueColour}">${formatPower(node.powerW)}</text>`
+            : A}
+      ${node.heater || node.maxRate
+            ? (() => {
+                // Mode badge, top-left: heater number on eddi, max-rate arrow on zappi.
+                const bx = pos.cx - NODE_R * 0.72;
+                const by = pos.cy - NODE_R * 0.72;
+                return w `
+                <circle cx="${bx}" cy="${by}" r="10"
+                  fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
+                ${node.heater
+                    ? w `<text x="${bx}" y="${by + 4}" text-anchor="middle"
+                        font-size="11.5" font-weight="600" fill="#ffffff">${node.heater}</text>`
+                    : w `<path d="M ${bx} ${by + 4.5} V ${by - 4} M ${bx - 3.5} ${by - 0.5} L ${bx} ${by - 4} L ${bx + 3.5} ${by - 0.5}"
+                        fill="none" stroke="#ffffff" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round"/>`}
+              `;
+            })()
             : A}
       ${node.boosting && !node.unplugged
             ? (() => {

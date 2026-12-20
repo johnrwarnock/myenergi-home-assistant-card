@@ -44,6 +44,12 @@ const BOOST_RE = /\bboost(?:ing|ed)?\b/i;
 /** libbi reports its boost modes as "Target Charge" / "Duration Charging". */
 const BATTERY_BOOST_RE = /\bboost(?:ing|ed)?\b|\btarget\s+charg(?:e|ing)\b|\bduration\s+charg(?:e|ing)\b/i;
 
+/** "1", "2", "Heater 2", "tank 1" → "1" / "2"; anything else → undefined */
+function heaterLabel(st: string | undefined): string | undefined {
+  const m = st?.match(/([12])\s*$/);
+  return m ? m[1] : undefined;
+}
+
 function anyBoosting(hass: HassLike, ids: string | string[] | undefined): boolean {
   if (!ids) return false;
   return (Array.isArray(ids) ? ids : [ids]).some((id) => {
@@ -159,6 +165,7 @@ export function buildState(hass: HassLike, cfg: CardConfig): CardState {
         active: eddiActive,
         complete: eddiAtMaxTemp,
         boosting: hasStatus(eddiStatus, BOOST_RE),
+        heater: eddiActive ? heaterLabel(readText(hass, cfg.eddi.heater_entity)) : undefined,
         tapEntity: cfg.eddi.tap_entity ?? cfg.eddi.power_entity,
       },
       {
@@ -192,6 +199,15 @@ export function buildState(hass: HassLike, cfg: CardConfig): CardState {
         active: zappiW > thr,
         complete: zappiComplete,
         boosting: !unplugged && hasStatus(zappiStatus, BOOST_RE),
+        maxRate:
+          !unplugged && zappiW > thr &&
+          (hasStatus(readText(hass, cfg.zappi.mode_entity), /\bfast\b/i) ||
+            hasStatus(zappiStatus, BOOST_RE) ||
+            (() => {
+              const st = readText(hass, cfg.zappi.max_rate_entity);
+              const want = cfg.zappi.max_rate_states ?? ["Dump"];
+              return !!st && want.some((w) => w.toLowerCase() === st.toLowerCase());
+            })()),
         unplugged,
         tapEntity: cfg.zappi.tap_entity ?? cfg.zappi.power_entity,
       },

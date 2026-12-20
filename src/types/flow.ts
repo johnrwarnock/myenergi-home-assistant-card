@@ -13,6 +13,10 @@ export interface NodeDef {
   complete?: boolean;
   /** Device is on a manual / timed boost — shows an up-arrow badge */
   boosting?: boolean;
+  /** eddi only: which heater output is active ("1" / "2") */
+  heater?: string;
+  /** zappi only: charging at the maximum rate (Fast, boost, or a configured max-rate state) */
+  maxRate?: boolean;
   /** zappi only: no car plugged in */
   unplugged?: boolean;
   /** Entity whose more-info dialog opens when the node is tapped */

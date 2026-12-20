@@ -82,11 +82,20 @@ export interface CardConfig {
     status_entity?: string;
     /** e.g. sensor.zappi_plug_status — shows a crossed-out plug when no car is connected */
     plug_entity?: string;
+    /**
+     * Optional entity that forces the max-rate arrow while charging, e.g. an
+     * energy-manager mode select. The arrow shows when its state is one of
+     * max_rate_states (default ["Dump"]). Fast mode and boosting always show it.
+     */
+    max_rate_entity?: string;
+    max_rate_states?: string[];
   };
 
   eddi?: NodeConfig & {
     /** e.g. sensor.eddi_status — shown under the label; check at max temp, up arrows when boosting */
     status_entity?: string;
+    /** e.g. sensor.eddi_active_heater — shows 1 or 2 on the node while heating */
+    heater_entity?: string;
   };
 
   display?: {
