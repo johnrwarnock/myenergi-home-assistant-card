@@ -10,6 +10,8 @@ function chevDuration(powerW: number, speed: string): number {
   if (speed === "slow") return 3;
   const abs = Math.abs(powerW);
   if (abs <= 0) return 0;
+  // light trickles (under 0.6 kW) crawl, so they read as small at a glance
+  if (abs < 600) return 6;
   return Math.max(0.6, Math.min(3, 7500 / abs));
 }
 

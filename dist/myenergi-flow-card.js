@@ -109,6 +109,14 @@ const cardStyles = i$3 `
     src: url("https://fonts.gstatic.com/s/overpass/v19/qFda35WCmI96Ajtm83upeyoaX6QPnlo6_PPrOQ.ttf") format("truetype");
   }
 
+  @font-face {
+    font-family: "Overpass";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url("https://fonts.gstatic.com/s/overpass/v19/qFda35WCmI96Ajtm83upeyoaX6QPnlo6G_TbPpqKl8Kuo8Az.woff2") format("woff2");
+  }
+
   :host {
     display: block;
   }
@@ -118,13 +126,13 @@ const cardStyles = i$3 `
     padding: 12px 8px 8px;
     color: #ffffff;
     font-family: "Overpass", sans-serif;
-    font-weight: 100;
+    font-weight: 700;
     user-select: none;
   }
 
   .card-header {
     font-size: 18.4px;
-    font-weight: 100;
+    font-weight: 700;
     padding: 0 8px 4px;
     color: var(--primary-text-color, #fff);
   }
@@ -203,6 +211,9 @@ function chevDuration(powerW, speed) {
     const abs = Math.abs(powerW);
     if (abs <= 0)
         return 0;
+    // light trickles (under 0.6 kW) crawl, so they read as small at a glance
+    if (abs < 600)
+        return 6;
     return Math.max(0.6, Math.min(3, 7500 / abs));
 }
 function spokeWidth(powerW) {
@@ -1194,7 +1205,7 @@ class MyenergiFlowCard extends i {
             `}
       ${node.id === "home" || node.active
             ? w `<text x="${pos.cx}" y="${powerY}" text-anchor="middle"
-              font-size="14.95" font-weight="400" fill="${valueColour}">${formatPower(node.powerW)}</text>`
+              font-size="14.95" font-weight="700" fill="${valueColour}">${formatPower(node.powerW)}</text>`
             : A}
       ${node.held
             ? w `
@@ -1215,7 +1226,7 @@ class MyenergiFlowCard extends i {
                   fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
                 ${node.heater
                     ? w `<text x="${bx}" y="${by + 4}" text-anchor="middle"
-                        font-size="11.5" font-weight="600" fill="#ffffff">${node.heater}</text>`
+                        font-size="11.5" font-weight="700" fill="#ffffff">${node.heater}</text>`
                     : w `<path d="M ${bx} ${by + 4.5} V ${by - 4} M ${bx - 3.5} ${by - 0.5} L ${bx} ${by - 4} L ${bx + 3.5} ${by - 0.5}"
                         fill="none" stroke="#ffffff" stroke-width="2"
                         stroke-linecap="round" stroke-linejoin="round"/>`}
@@ -1299,7 +1310,7 @@ class MyenergiFlowCard extends i {
         </div>
       </foreignObject>
       <text x="${CENTRE_X}" y="${CENTRE_Y + 15}" text-anchor="middle"
-        font-size="17.25" font-weight="100" fill="${COLORS.leafGreen}">${selfPct === null ? "–" : `${selfPct}%`}</text>
+        font-size="17.25" font-weight="700" fill="${COLORS.leafGreen}">${selfPct === null ? "–" : `${selfPct}%`}</text>
     `;
     }
     render() {
@@ -1314,7 +1325,7 @@ class MyenergiFlowCard extends i {
       <ha-card>
         ${this._config.title ? b `<div class="card-header">${this._config.title}</div>` : A}
         <svg class="card-svg" viewBox="0 0 ${SVG_W} ${SVG_H}" xmlns="http://www.w3.org/2000/svg"
-          font-family="Overpass, sans-serif" font-weight="100" role="img" aria-label="Energy flow">
+          font-family="Overpass, sans-serif" font-weight="700" role="img" aria-label="Energy flow">
           ${renderSpokes(cs.spokes, positions, anim)}
           ${cs.nodes.map((n) => this._renderNode(n, positions.find((p) => p.id === n.id)))}
           ${this._renderHub(cs.selfConsumptionPct)}

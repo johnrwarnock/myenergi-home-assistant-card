@@ -250,7 +250,7 @@ class MyenergiFlowCard extends LitElement {
       ${
         node.id === "home" || node.active
           ? svg`<text x="${pos.cx}" y="${powerY}" text-anchor="middle"
-              font-size="14.95" font-weight="400" fill="${valueColour}">${formatPower(node.powerW)}</text>`
+              font-size="14.95" font-weight="700" fill="${valueColour}">${formatPower(node.powerW)}</text>`
           : nothing
       }
       ${
@@ -276,7 +276,7 @@ class MyenergiFlowCard extends LitElement {
                 ${
                   node.heater
                     ? svg`<text x="${bx}" y="${by + 4}" text-anchor="middle"
-                        font-size="11.5" font-weight="600" fill="#ffffff">${node.heater}</text>`
+                        font-size="11.5" font-weight="700" fill="#ffffff">${node.heater}</text>`
                     : svg`<path d="M ${bx} ${by + 4.5} V ${by - 4} M ${bx - 3.5} ${by - 0.5} L ${bx} ${by - 4} L ${bx + 3.5} ${by - 0.5}"
                         fill="none" stroke="#ffffff" stroke-width="2"
                         stroke-linecap="round" stroke-linejoin="round"/>`
@@ -366,7 +366,7 @@ class MyenergiFlowCard extends LitElement {
         </div>
       </foreignObject>
       <text x="${CENTRE_X}" y="${CENTRE_Y + 15}" text-anchor="middle"
-        font-size="17.25" font-weight="100" fill="${COLORS.leafGreen}">${selfPct === null ? "–" : `${selfPct}%`}</text>
+        font-size="17.25" font-weight="700" fill="${COLORS.leafGreen}">${selfPct === null ? "–" : `${selfPct}%`}</text>
     `;
   }
 
@@ -385,7 +385,7 @@ class MyenergiFlowCard extends LitElement {
       <ha-card>
         ${this._config.title ? html`<div class="card-header">${this._config.title}</div>` : nothing}
         <svg class="card-svg" viewBox="0 0 ${SVG_W} ${SVG_H}" xmlns="http://www.w3.org/2000/svg"
-          font-family="Overpass, sans-serif" font-weight="100" role="img" aria-label="Energy flow">
+          font-family="Overpass, sans-serif" font-weight="700" role="img" aria-label="Energy flow">
           ${renderSpokes(cs.spokes, positions, anim)}
           ${cs.nodes.map((n) => this._renderNode(n, positions.find((p) => p.id === n.id)!))}
           ${this._renderHub(cs.selfConsumptionPct)}
