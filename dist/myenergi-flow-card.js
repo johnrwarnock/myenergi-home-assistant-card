@@ -658,7 +658,15 @@ class MyenergiDeviceControls extends i {
     }
     // ---------------------------------------------------------------- helpers
     get _ctl() {
-        return this.config?.[this.device]?.controls;
+        const explicit = this.config?.[this.device]?.controls;
+        if (explicit)
+            return explicit;
+        // Auto-discover hold entity using the energy-manager naming convention
+        const holdId = `input_datetime.em_manual_hold_${this.device}`;
+        if (this.hass?.states[holdId]) {
+            return { hold_entity: holdId };
+        }
+        return undefined;
     }
     _st(id) {
         if (!id || !this.hass)
@@ -926,9 +934,15 @@ class MyenergiDeviceControls extends i {
       </div>`;
     }
     render() {
-        if (!this.hass || !this._ctl)
+        if (!this.hass)
             return A;
+        // zappi can render with just mode_entity (no controls block needed);
+        // eddi and libbi still require controls
         const dev = this.device;
+        if (dev !== "zappi" && !this._ctl)
+            return A;
+        if (dev === "zappi" && !this.config?.zappi?.mode_entity)
+            return A;
         const colour = dev === "battery" ? COLORS.battery : COLORS[dev];
         const body = dev === "zappi" ? this._renderZappi() : dev === "eddi" ? this._renderEddi() : this._renderLibbi();
         return b `
