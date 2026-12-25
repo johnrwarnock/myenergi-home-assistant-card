@@ -795,6 +795,12 @@ class MyenergiDeviceControls extends i {
             return;
         void this._act(null, () => this._call("myenergi", "myenergi_stop_boost", { entity_id: entity }), "Boost stopped");
     }
+    _stopClass() {
+        const cur = this._current();
+        if (this._pending)
+            return this._pending === "Stopped" ? "pill stop pending" : "pill stop";
+        return cur === "Stopped" ? "pill stop on" : "pill stop";
+    }
     _renderZappi() {
         const modes = this._ctl?.modes ?? ["Eco", "Eco+", "Fast"];
         const amounts = this._ctl?.boost_amounts ?? [5, 10, 20];
@@ -804,6 +810,8 @@ class MyenergiDeviceControls extends i {
       <div class="row" role="group" aria-label="Charge mode">
         ${modes.map((m) => b `<button class=${this._pillClass(m)} aria-pressed=${this._current() === m}
           @click=${() => this._zappiMode(m)}>${m}</button>`)}
+        <button class=${this._stopClass()} aria-pressed=${this._current() === "Stopped"}
+          @click=${() => this._zappiMode("Stopped")} style="margin-left:4px">Stop</button>
       </div>
       <div class="lbl">Boost</div>
       <div class="row">
@@ -953,6 +961,9 @@ MyenergiDeviceControls.styles = i$3 `
     button.on { background: var(--dev); border-color: var(--dev); color: var(--on); }
     button.pending { border-color: var(--dev); border-style: dashed; }
     button.ghost { border-style: dashed; color: var(--secondary-text-color, #cecdcd); }
+    button.stop { border-color: ${r$4(COLORS.grid)}; color: ${r$4(COLORS.grid)}; }
+    button.stop.on { background: ${r$4(COLORS.grid)}; border-color: ${r$4(COLORS.grid)}; color: #fff; }
+    button.stop.pending { border-color: ${r$4(COLORS.grid)}; border-style: dashed; color: ${r$4(COLORS.grid)}; }
     .hold { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
     .status { display: flex; align-items: center; gap: 6px; font-size: 13px; }
     .status ha-icon { --mdc-icon-size: 16px; color: var(--dev); }

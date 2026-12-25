@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing } from "lit";
+import { LitElement, html, css, nothing, unsafeCSS } from "lit";
 import { property, state } from "lit/decorators.js";
 import { COLORS } from "../layout/theme.js";
 import type { CardConfig, HoldControls } from "../types/config.js";
@@ -55,6 +55,9 @@ export class MyenergiDeviceControls extends LitElement {
     button.on { background: var(--dev); border-color: var(--dev); color: var(--on); }
     button.pending { border-color: var(--dev); border-style: dashed; }
     button.ghost { border-style: dashed; color: var(--secondary-text-color, #cecdcd); }
+    button.stop { border-color: ${unsafeCSS(COLORS.grid)}; color: ${unsafeCSS(COLORS.grid)}; }
+    button.stop.on { background: ${unsafeCSS(COLORS.grid)}; border-color: ${unsafeCSS(COLORS.grid)}; color: #fff; }
+    button.stop.pending { border-color: ${unsafeCSS(COLORS.grid)}; border-style: dashed; color: ${unsafeCSS(COLORS.grid)}; }
     .hold { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
     .status { display: flex; align-items: center; gap: 6px; font-size: 13px; }
     .status ha-icon { --mdc-icon-size: 16px; color: var(--dev); }
@@ -199,6 +202,12 @@ export class MyenergiDeviceControls extends LitElement {
     void this._act(null, () => this._call("myenergi", "myenergi_stop_boost", { entity_id: entity }), "Boost stopped");
   }
 
+  private _stopClass(): string {
+    const cur = this._current();
+    if (this._pending) return this._pending === "Stopped" ? "pill stop pending" : "pill stop";
+    return cur === "Stopped" ? "pill stop on" : "pill stop";
+  }
+
   private _renderZappi() {
     const modes = this._ctl?.modes ?? ["Eco", "Eco+", "Fast"];
     const amounts = this._ctl?.boost_amounts ?? [5, 10, 20];
@@ -208,6 +217,8 @@ export class MyenergiDeviceControls extends LitElement {
       <div class="row" role="group" aria-label="Charge mode">
         ${modes.map((m) => html`<button class=${this._pillClass(m)} aria-pressed=${this._current() === m}
           @click=${() => this._zappiMode(m)}>${m}</button>`)}
+        <button class=${this._stopClass()} aria-pressed=${this._current() === "Stopped"}
+          @click=${() => this._zappiMode("Stopped")} style="margin-left:4px">Stop</button>
       </div>
       <div class="lbl">Boost</div>
       <div class="row">
