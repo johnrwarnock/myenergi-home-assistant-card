@@ -1077,7 +1077,7 @@ class MyenergiFlowCard extends i {
         if (cardEl)
             cardEl.hass = this.hass;
         let controls = null;
-        if (device && this._config?.[device]?.controls) {
+        if (device && (this._config?.[device]?.controls || this._config?.[device]?.mode_entity)) {
             const el = document.createElement("myenergi-device-controls");
             el.config = this._config;
             el.device = device;

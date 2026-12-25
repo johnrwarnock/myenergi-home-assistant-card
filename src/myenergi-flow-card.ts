@@ -107,7 +107,7 @@ class MyenergiFlowCard extends LitElement {
     if (cardEl) cardEl.hass = this.hass;
     type ControlsEl = HTMLElement & { hass?: unknown; config?: unknown; device?: string };
     let controls: ControlsEl | null = null;
-    if (device && this._config?.[device]?.controls) {
+    if (device && (this._config?.[device]?.controls || this._config?.[device]?.mode_entity)) {
       const el = document.createElement("myenergi-device-controls") as ControlsEl;
       el.config = this._config;
       el.device = device;
