@@ -258,9 +258,9 @@ class MyenergiFlowCard extends LitElement {
           ? svg`
               <circle cx="${pos.cx - NODE_R * 0.72}" cy="${pos.cy + NODE_R * 0.72}" r="10"
                 fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
-              <foreignObject x="${pos.cx - NODE_R * 0.72 - 7}" y="${pos.cy + NODE_R * 0.72 - 7}" width="14" height="14">
-                <div xmlns="http://www.w3.org/1999/xhtml" class="held-icon"><ha-icon icon="mdi:account"></ha-icon></div>
-              </foreignObject>
+              <!-- mdi:account as a plain path: iOS Safari misplaces HTML inside foreignObject -->
+              <path transform="translate(${pos.cx - NODE_R * 0.72 - 6} ${pos.cy + NODE_R * 0.72 - 6}) scale(0.5)" fill="#ffffff"
+                d="M12,4A4,4 0 0,1 16,8A4,4 0 0,1 12,12A4,4 0 0,1 8,8A4,4 0 0,1 12,4M12,14C16.42,14 20,15.79 20,18V20H4V18C4,15.79 7.58,14 12,14Z"/>
             `
           : nothing
       }
