@@ -259,7 +259,7 @@ class MyenergiFlowCard extends LitElement {
               <circle cx="${pos.cx - NODE_R * 0.72}" cy="${pos.cy + NODE_R * 0.72}" r="10"
                 fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
               <foreignObject x="${pos.cx - NODE_R * 0.72 - 7}" y="${pos.cy + NODE_R * 0.72 - 7}" width="14" height="14">
-                <div xmlns="http://www.w3.org/1999/xhtml" class="held-icon"><ha-icon icon="mdi:hand-back-right"></ha-icon></div>
+                <div xmlns="http://www.w3.org/1999/xhtml" class="held-icon"><ha-icon icon="mdi:account"></ha-icon></div>
               </foreignObject>
             `
           : nothing

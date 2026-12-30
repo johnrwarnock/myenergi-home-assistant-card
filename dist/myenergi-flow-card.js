@@ -626,6 +626,8 @@ const DUMMY_HASS = {
     },
 };
 
+/** What the Libbi buttons say. "Discharge", not "Dump", which is an energy-manager mode. */
+const LIBBI_LABELS = { Normal: "Normal", Charge: "Charge", Dump: "Discharge", Stop: "Off" };
 /** Far-future timestamp used for "hold indefinitely" (2099-12-31). */
 const INDEFINITE_TS = 4102358400;
 /** A hold further away than this counts as indefinite. */
@@ -720,7 +722,7 @@ class MyenergiDeviceControls extends i {
             await this._call("input_datetime", "set_datetime", { entity_id: id, timestamp: Math.floor(Date.now() / 1000) - 60 });
         }
         catch (e) {
-            this._error = `Couldn't resume: ${e.message}`;
+            this._error = `Couldn't go back to automatic: ${e.message}`;
         }
     }
     async _toggleIndefinite(e) {
@@ -813,7 +815,7 @@ class MyenergiDeviceControls extends i {
         ${modes.map((m) => b `<button class=${this._pillClass(m)} aria-pressed=${this._current() === m}
           @click=${() => this._zappiMode(m)}>${m}</button>`)}
         <button class=${this._pillClass("Stopped")} aria-pressed=${this._current() === "Stopped"}
-          @click=${() => this._zappiMode("Stopped")}>Stop</button>
+          @click=${() => this._zappiMode("Stopped")}>Off</button>
       </div>
       <div class="lbl">Boost</div>
       <div class="row">
@@ -853,10 +855,10 @@ class MyenergiDeviceControls extends i {
       <div class="row" style="margin-top:6px">
         ${times.map((t) => b `<button class="chip" @click=${() => this._eddiBoost(t)}>${t} min</button>`)}
       </div>
-      <div class="lbl">Diverting</div>
-      <div class="row" role="group" aria-label="Diverting">
+      <div class="lbl">Use spare solar</div>
+      <div class="row" role="group" aria-label="Use spare solar">
         <button class=${cls("Normal")} aria-pressed=${cur === "Normal"} @click=${() => this._eddiMode("Normal")}>On</button>
-        <button class=${cls("Stopped")} aria-pressed=${cur === "Stopped"} @click=${() => this._eddiMode("Stopped")}>Stop</button>
+        <button class=${cls("Stopped")} aria-pressed=${cur === "Stopped"} @click=${() => this._eddiMode("Stopped")}>Off</button>
       </div>`;
     }
     // ----------------------------------------------------------------- libbi
@@ -874,10 +876,10 @@ class MyenergiDeviceControls extends i {
         if (!mode)
             return;
         if (choice === "Dump") {
-            const { blocked, soc } = this._dumpBlocked();
+            const { blocked } = this._dumpBlocked();
             if (blocked) {
                 this._note = "";
-                this._error = `Dump is off while the BYD is at ${Math.round(soc)}% (limit ${c?.dump_block_above ?? 95}%).`;
+                this._error = "Discharge isn't available while the batteries are nearly full.";
                 return;
             }
         }
@@ -897,17 +899,18 @@ class MyenergiDeviceControls extends i {
     }
     _renderLibbi() {
         const opts = ["Normal", "Charge", "Dump", "Stop"];
-        const { blocked, soc } = this._dumpBlocked();
+        const { blocked } = this._dumpBlocked();
         return b `
       <div class="lbl">${this._ctl?.name ?? "Libbi"}</div>
       <div class="row" role="group" aria-label="Libbi mode">
         ${opts.map((o) => b `<button class=${this._pillClass(o) + (o === "Dump" && blocked ? " ghost" : "")}
-          aria-pressed=${this._current() === o} @click=${() => this._libbi(o)}>${o}</button>`)}
+          aria-pressed=${this._current() === o} @click=${() => this._libbi(o)}>${LIBBI_LABELS[o]}</button>`)}
       </div>
-      ${blocked ? b `<div class="msg">Dump unavailable – BYD at ${Math.round(soc)}%</div>` : A}`;
+      ${blocked ? b `<div class="msg">Discharge isn't available while the batteries are nearly full.</div>` : A}`;
     }
     // ----------------------------------------------------------------- render
-    _renderHold() {
+    /** Who is in charge right now: the system, or a person. */
+    _renderWho() {
         if (!this._ctl?.hold_entity)
             return A;
         const held = this._held();
@@ -915,23 +918,27 @@ class MyenergiDeviceControls extends i {
         const indefinite = held && ts - Date.now() / 1000 > INDEFINITE_AFTER_S;
         const until = new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
         const hrs = this._holdHours();
+        const how = this._indefinite ? "until you change it back" : `for ${hrs} hour${hrs === 1 ? "" : "s"}`;
         return b `
-      <div class="hold">
-        <div class="status">
-          <ha-icon icon=${held ? "mdi:hand-back-right" : "mdi:autorenew"}></ha-icon>
-          <span>${held ? (indefinite ? "Manual – held indefinitely" : `Manual until ${until}`) : "Automatic"}</span>
-          ${held ? b `<a role="button" tabindex="0" @click=${() => this._resume()}
-            @keydown=${(e) => { if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            void this._resume();
-        } }}>Resume auto</a>` : A}
+      <div class=${held ? "who manual" : "who"}>
+        <ha-icon icon=${held ? "mdi:account" : "mdi:autorenew"}></ha-icon>
+        <div class="who-text">
+          <div class="who-title">${held ? "Set by a person" : "Automatic"}</div>
+          <div class="who-sub">${held
+            ? (indefinite ? "Stays this way until someone changes it back." : `Goes back to automatic at ${until}.`)
+            : `The system is choosing. Pick a setting below to take over ${how}.`}</div>
         </div>
-        <label class="check">
-          <input type="checkbox" .checked=${this._indefinite} @change=${(e) => this._toggleIndefinite(e)} />
-          Hold this setting indefinitely
-        </label>
-        <div class="explain">If it isn't held, it goes back to automatic after ${hrs} hour${hrs === 1 ? "" : "s"}.</div>
+        ${held ? b `<button class="pill" @click=${() => this._resume()}>Back to automatic</button>` : A}
       </div>`;
+    }
+    _renderKeep() {
+        if (!this._ctl?.hold_entity)
+            return A;
+        return b `
+      <label class="check">
+        <input type="checkbox" .checked=${this._indefinite} @change=${(e) => this._toggleIndefinite(e)} />
+        Keep my choice until I change it back
+      </label>`;
     }
     render() {
         if (!this.hass)
@@ -947,10 +954,11 @@ class MyenergiDeviceControls extends i {
         const body = dev === "zappi" ? this._renderZappi() : dev === "eddi" ? this._renderEddi() : this._renderLibbi();
         return b `
       <div style="--dev:${colour};--on:${ON_COLOUR[dev]}">
+        ${this._renderWho()}
         ${body}
         ${this._error ? b `<div class="msg err" role="alert">${this._error}</div>`
             : this._note ? b `<div class="msg" aria-live="polite">${this._note}</div>` : A}
-        ${this._renderHold()}
+        ${this._renderKeep()}
       </div>`;
     }
 }
@@ -969,13 +977,16 @@ MyenergiDeviceControls.styles = i$3 `
     button.on { background: var(--dev); border-color: var(--dev); color: var(--on); }
     button.pending { border-color: var(--dev); border-style: dashed; }
     button.ghost { border-style: dashed; color: var(--secondary-text-color, #cecdcd); }
-    .hold { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
-    .status { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-    .status ha-icon { --mdc-icon-size: 16px; color: var(--dev); }
-    .status a { color: var(--dev); cursor: pointer; text-decoration: underline; margin-left: auto; }
-    label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 8px; cursor: pointer; }
+    .who { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px;
+      background: rgba(255, 255, 255, 0.06); border: 1.5px solid transparent; }
+    .who.manual { border-color: var(--dev); }
+    .who ha-icon { --mdc-icon-size: 22px; color: var(--dev); flex: none; }
+    .who-text { flex: 1; min-width: 0; }
+    .who-title { font-size: 14px; font-weight: 600; }
+    .who-sub { font-size: 12px; margin-top: 2px; color: var(--secondary-text-color, #cecdcd); }
+    .who button { flex: none; }
+    label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 14px; cursor: pointer; }
     label.check input { accent-color: var(--dev); width: 16px; height: 16px; margin: 0; }
-    .explain { font-size: 12px; color: var(--secondary-text-color, #cecdcd); margin: 4px 0 0 24px; }
     .msg { font-size: 12px; margin-top: 8px; color: var(--secondary-text-color, #cecdcd); }
     .msg.err { color: #f91561; }
   `;
@@ -1240,7 +1251,7 @@ class MyenergiFlowCard extends i {
               <circle cx="${pos.cx - NODE_R * 0.72}" cy="${pos.cy + NODE_R * 0.72}" r="10"
                 fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
               <foreignObject x="${pos.cx - NODE_R * 0.72 - 7}" y="${pos.cy + NODE_R * 0.72 - 7}" width="14" height="14">
-                <div xmlns="http://www.w3.org/1999/xhtml" class="held-icon"><ha-icon icon="mdi:hand-back-right"></ha-icon></div>
+                <div xmlns="http://www.w3.org/1999/xhtml" class="held-icon"><ha-icon icon="mdi:account"></ha-icon></div>
               </foreignObject>
             `
             : A}

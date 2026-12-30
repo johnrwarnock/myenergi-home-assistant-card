@@ -17,7 +17,7 @@ export interface PopupConfig {
 /**
  * Control strip at the top of a node's pop-up. Every action also sets
  * hold_entity (an input_datetime with date + time) to now + hold_hours, or to
- * 2099 when "hold indefinitely" is ticked, so automations can leave the
+ * 2099 when "keep my choice" is ticked, so automations can leave the
  * device alone while it's on manual.
  */
 export interface HoldControls {

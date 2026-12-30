@@ -81,8 +81,8 @@ battery:
     hold_entity: input_datetime.em_manual_hold_libbi
     mode_entity: select.libbi_operating_mode            # Normal / Stopped / Export
     grid_charge_entity: switch.libbi_charge_from_grid   # used for "Charge"
-    dump_block_entity: sensor.battery_soc               # Dump refused at or above...
+    dump_block_entity: sensor.battery_soc               # Discharge refused at or above...
     dump_block_above: 95
 ```
 
-Every control also sets `hold_entity` to now + `hold_hours` (default 2), or to 2099 when "Hold this setting indefinitely" is ticked, and a hand badge shows on the node while it's held. "Resume auto" sets it to the past. The card only sets the helper: your automations need to skip a device while its helper is in the future, and hand it back when it ends.
+Every control also sets `hold_entity` to now + `hold_hours` (default 2), or to 2099 when "Keep my choice until I change it back" is ticked, and a person badge shows on the node until then. "Back to automatic" sets it to the past. The card only sets the helper: your automations need to skip a device while its helper is in the future, and hand it back when it ends.
