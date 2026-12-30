@@ -516,6 +516,12 @@ function buildState(hass, cfg) {
         // ha-myenergi plug status reports "EV Disconnected"; also accept the main status.
         const unplugged = [plugStatus, zappiStatus].some((st) => hasStatus(st, /\b(?:ev\s+)?disconnected\b|\bunplugged\b|\bnot\s+(?:connected|plugged)\b/i));
         const zappiComplete = !unplugged && hasStatus(zappiStatus, /\b(?:fully\s+charged|charge\s+complete(?:d)?|completed|charged)\b/i);
+        const zappiBoosting = !unplugged && hasStatus(zappiStatus, BOOST_RE);
+        // Judged on power, not mode: an energy manager may use "Stopped" just to wait its turn.
+        const pluggedIn = !unplugged && (hasStatus(plugStatus, /\b(?:connected|ready|waiting|charging)\b/i) ||
+            (!cfg.zappi.plug_entity && hasStatus(zappiStatus, /\b(?:paused|waiting)\b/i)));
+        const zappiPaused = pluggedIn && zappiW <= thr && !zappiComplete && !zappiBoosting &&
+            !hasStatus(zappiStatus, /\bfault/i);
         add({
             id: "zappi",
             label: cfg.zappi.name ?? "zappi",
@@ -525,7 +531,7 @@ function buildState(hass, cfg) {
             subLabel: readText(hass, cfg.zappi.mode_entity),
             active: zappiW > thr,
             complete: zappiComplete,
-            boosting: !unplugged && hasStatus(zappiStatus, BOOST_RE),
+            boosting: zappiBoosting,
             held: isHeld(hass, cfg.zappi.controls?.hold_entity),
             maxRate: !unplugged && zappiW > thr &&
                 (hasStatus(readText(hass, cfg.zappi.mode_entity), /\bfast\b/i) ||
@@ -536,6 +542,7 @@ function buildState(hass, cfg) {
                         return !!st && want.some((w) => w.toLowerCase() === st.toLowerCase());
                     })()),
             unplugged,
+            paused: zappiPaused,
             tapEntity: cfg.zappi.tap_entity ?? cfg.zappi.power_entity,
         }, { node: "zappi", powerW: zappiW, direction: idleOut(zappiW), chevronColor: mixColour });
     }
@@ -1292,6 +1299,19 @@ class MyenergiFlowCard extends i {
                 fill="none" stroke="#ffffff" stroke-width="2"
                 stroke-linecap="round" stroke-linejoin="round"/>
             `
+            : A}
+      ${node.paused
+            ? (() => {
+                // Car plugged in, not charging: pause bars, top-right.
+                const bx = pos.cx + NODE_R * 0.72;
+                const by = pos.cy - NODE_R * 0.72;
+                return w `
+                <circle cx="${bx}" cy="${by}" r="10"
+                  fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
+                <path d="M ${bx - 2.5} ${by - 3.5} v 7 M ${bx + 2.5} ${by - 3.5} v 7"
+                  fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+              `;
+            })()
             : A}
       ${node.unplugged
             ? (() => {

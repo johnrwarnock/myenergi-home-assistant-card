@@ -21,6 +21,8 @@ export interface NodeDef {
   held?: boolean;
   /** zappi only: no car plugged in */
   unplugged?: boolean;
+  /** zappi only: car plugged in but not drawing power (and not full) */
+  paused?: boolean;
   /** Entity whose more-info dialog opens when the node is tapped */
   tapEntity?: string;
   hidden?: boolean;

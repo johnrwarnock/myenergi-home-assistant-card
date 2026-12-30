@@ -195,6 +195,15 @@ export function buildState(hass: HassLike, cfg: CardConfig): CardState {
       zappiStatus,
       /\b(?:fully\s+charged|charge\s+complete(?:d)?|completed|charged)\b/i
     );
+    const zappiBoosting = !unplugged && hasStatus(zappiStatus, BOOST_RE);
+    // Judged on power, not mode: an energy manager may use "Stopped" just to wait its turn.
+    const pluggedIn = !unplugged && (
+      hasStatus(plugStatus, /\b(?:connected|ready|waiting|charging)\b/i) ||
+      (!cfg.zappi.plug_entity && hasStatus(zappiStatus, /\b(?:paused|waiting)\b/i))
+    );
+    const zappiPaused =
+      pluggedIn && zappiW <= thr && !zappiComplete && !zappiBoosting &&
+      !hasStatus(zappiStatus, /\bfault/i);
     add(
       {
         id: "zappi",
@@ -205,7 +214,7 @@ export function buildState(hass: HassLike, cfg: CardConfig): CardState {
         subLabel: readText(hass, cfg.zappi.mode_entity),
         active: zappiW > thr,
         complete: zappiComplete,
-        boosting: !unplugged && hasStatus(zappiStatus, BOOST_RE),
+        boosting: zappiBoosting,
         held: isHeld(hass, cfg.zappi.controls?.hold_entity),
         maxRate:
           !unplugged && zappiW > thr &&
@@ -217,6 +226,7 @@ export function buildState(hass: HassLike, cfg: CardConfig): CardState {
               return !!st && want.some((w) => w.toLowerCase() === st.toLowerCase());
             })()),
         unplugged,
+        paused: zappiPaused,
         tapEntity: cfg.zappi.tap_entity ?? cfg.zappi.power_entity,
       },
       { node: "zappi", powerW: zappiW, direction: idleOut(zappiW), chevronColor: mixColour }

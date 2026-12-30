@@ -109,7 +109,7 @@ export interface CardConfig {
     mode_entity?: string;
     /** e.g. sensor.zappi_status — shows a check when fully charged, up arrows when boosting */
     status_entity?: string;
-    /** e.g. sensor.zappi_plug_status — shows a crossed-out plug when no car is connected */
+    /** e.g. sensor.zappi_plug_status — shows a crossed-out plug when no car is connected, pause bars when one is but isn't charging */
     plug_entity?: string;
     /**
      * Optional entity that forces the max-rate arrow while charging, e.g. an

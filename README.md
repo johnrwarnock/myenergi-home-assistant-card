@@ -32,7 +32,7 @@ zappi:
   power_entity: sensor.zappi_power
   mode_entity: select.zappi_charge_mode
   status_entity: sensor.zappi_status      # set this to show the check when fully charged
-  plug_entity: sensor.zappi_plug_status   # shows a crossed-out plug when no car is connected
+  plug_entity: sensor.zappi_plug_status   # crossed-out plug when no car is connected, pause when plugged in but not charging
 battery:
   name: Batteries
   power_entity: sensor.battery_power    # + discharging / - charging (invert: true to flip)
@@ -58,7 +58,7 @@ Tapping solar, home, battery, eddi or zappi opens Home Assistant's more-info dia
 
 Tapping the centre opens `hub.popup` if set (no browser_mod needed; close with ✕, Escape or tapping outside). Otherwise it runs `hub.tap_action`, so it can navigate to a view, open more-info, or open a popup (e.g. `fire-dom-event` with browser_mod). Set `action: none` to disable it.
 
-Any node you leave out isn't drawn. Power entities in kW are converted automatically. Icons are any `mdi:` icon. Inactive nodes don't show a power reading; the home reading remains visible above its circle. A check appears next to eddi when its status is "Max temp reached", and next to zappi when its `status_entity` reports "Fully charged", "Charge complete", "Completed", or "Charged", and next to the battery when SoC is above 98% and it isn't charging. Up arrows replace the check while a device is boosting: eddi or zappi when their `status_entity` reports "Boosting", and the battery when any `battery.boost_entity` is "on" or reports a boost ("Boost", "Target Charge", "Duration Charging" — libbi's boost modes). A small badge on the top-left of a node shows its mode: the active heater (1 or 2) on eddi while it's heating, from `eddi.heater_entity`; and an up arrow on zappi while it's charging at the maximum rate — Fast mode, boosting, or `zappi.max_rate_entity` in one of `zappi.max_rate_states` (default `Dump`). A crossed-out plug appears next to zappi when `plug_entity` (or `status_entity`) reports "EV Disconnected".
+Any node you leave out isn't drawn. Power entities in kW are converted automatically. Icons are any `mdi:` icon. Inactive nodes don't show a power reading; the home reading remains visible above its circle. A check appears next to eddi when its status is "Max temp reached", and next to zappi when its `status_entity` reports "Fully charged", "Charge complete", "Completed", or "Charged", and next to the battery when SoC is above 98% and it isn't charging. Up arrows replace the check while a device is boosting: eddi or zappi when their `status_entity` reports "Boosting", and the battery when any `battery.boost_entity` is "on" or reports a boost ("Boost", "Target Charge", "Duration Charging" — libbi's boost modes). A small badge on the top-left of a node shows its mode: the active heater (1 or 2) on eddi while it's heating, from `eddi.heater_entity`; and an up arrow on zappi while it's charging at the maximum rate — Fast mode, boosting, or `zappi.max_rate_entity` in one of `zappi.max_rate_states` (default `Dump`). A crossed-out plug appears next to zappi when `plug_entity` (or `status_entity`) reports "EV Disconnected"; pause bars appear there when a car is plugged in but isn't drawing power, unless it's full or boosting.
 
 ### Controls in the pop-ups
 

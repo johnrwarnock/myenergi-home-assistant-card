@@ -313,6 +313,21 @@ class MyenergiFlowCard extends LitElement {
           : nothing
       }
       ${
+        node.paused
+          ? (() => {
+              // Car plugged in, not charging: pause bars, top-right.
+              const bx = pos.cx + NODE_R * 0.72;
+              const by = pos.cy - NODE_R * 0.72;
+              return svg`
+                <circle cx="${bx}" cy="${by}" r="10"
+                  fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
+                <path d="M ${bx - 2.5} ${by - 3.5} v 7 M ${bx + 2.5} ${by - 3.5} v 7"
+                  fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+              `;
+            })()
+          : nothing
+      }
+      ${
         node.unplugged
           ? (() => {
               const bx = pos.cx + NODE_R * 0.72;
