@@ -14,6 +14,9 @@ const INDEFINITE_TS = 4102358400;
 /** A hold further away than this counts as indefinite. */
 const INDEFINITE_AFTER_S = 30 * 86400;
 const MODE_DEBOUNCE_MS = 1500;
+/** The battery reserve can't be set lower than this (%), whatever the helper allows. */
+const RESERVE_MIN = 50;
+const RESERVE_STEP = 5;
 
 type Device = "zappi" | "eddi" | "battery";
 
@@ -41,6 +44,9 @@ export class MyenergiDeviceControls extends LitElement {
   @state() private _error = "";
   @state() private _note = "";
   @state() private _heater: "Heater 1" | "Heater 2" | null = null;
+  /** Level picked with − / +, before Home Assistant confirms it. */
+  @state() private _reserveDraft: number | null = null;
+  private _reserveTimer: number | undefined;
   private _modeTimer: number | undefined;
 
   static styles = css`
@@ -68,6 +74,14 @@ export class MyenergiDeviceControls extends LitElement {
     .who button { flex: none; }
     label.check { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 14px; cursor: pointer; }
     label.check input { accent-color: var(--dev); width: 16px; height: 16px; margin: 0; }
+    .reserve { margin-top: 14px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); }
+    .reserve-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 14px; }
+    .step { display: flex; align-items: center; gap: 4px; flex: none; }
+    .step b { font-size: 20px; min-width: 56px; text-align: center; }
+    .step button { width: 44px; height: 44px; border-radius: 50%; font: inherit; font-size: 24px; line-height: 1; padding: 0;
+      cursor: pointer; color: var(--primary-text-color, #fff); background: rgba(255, 255, 255, 0.1); border: 1.5px solid var(--dev); }
+    .step button:disabled { opacity: 0.35; cursor: default; border-color: rgba(255, 255, 255, 0.22); }
+    .reserve .msg { margin-top: 6px; }
     .msg { font-size: 12px; margin-top: 8px; color: var(--secondary-text-color, #cecdcd); }
     .msg.err { color: #f91561; }
   `;
@@ -108,7 +122,7 @@ export class MyenergiDeviceControls extends LitElement {
   protected willUpdate(changed: Map<string, unknown>) {
     if (changed.has("hass") && this.hass) {
       // keep the checkbox in step with an indefinite hold set elsewhere
-      if (this._held()) this._indefinite = this._holdTs() - Date.now() / 1000 > INDEFINITE_AFTER_S;
+      if (this._held() && !this._reservePhase()) this._indefinite = this._holdTs() - Date.now() / 1000 > INDEFINITE_AFTER_S;
       if (this._heater === null && this.device === "eddi") {
         const h = this._st(this.config?.eddi?.heater_entity);
         this._heater = h && /2\s*$/.test(h) ? "Heater 2" : "Heater 1";
@@ -124,10 +138,10 @@ export class MyenergiDeviceControls extends LitElement {
     await this.hass.callService(domain, service, data);
   }
 
-  private async _setHold() {
+  private async _setHold(untilReleased = false) {
     const id = this._ctl?.hold_entity;
     if (!id) return;
-    const ts = this._indefinite ? INDEFINITE_TS : Math.floor(Date.now() / 1000 + this._holdHours() * 3600);
+    const ts = this._indefinite || untilReleased ? INDEFINITE_TS : Math.floor(Date.now() / 1000 + this._holdHours() * 3600);
     await this._call("input_datetime", "set_datetime", { entity_id: id, timestamp: ts });
   }
 
@@ -152,12 +166,19 @@ export class MyenergiDeviceControls extends LitElement {
   }
 
   /** Run an action, then put the device on hold. */
-  private async _act(pending: string | null, fn: () => Promise<void>, note = "") {
+  private async _act(pending: string | null, fn: () => Promise<void>, note = "", reserve: "Off" | "Fast" | "Boost" = "Off") {
     this._error = "";
     this._note = note;
     if (pending) { this._pending = pending; this._pendingSince = Date.now(); }
     try {
-      await this._setHold();
+      const limited = this.device === "zappi" && this._reserve() !== null;
+      // A reserve run ends on unplug or "Back to automatic", not after a set time.
+      // Off goes in before the hold and a run goes in after it, so the
+      // automation never sees a run without a hold.
+      if (limited) await this._saveReserve();
+      if (limited && reserve === "Off") await this._setReservePhase("Off");
+      await this._setHold(limited && reserve !== "Off");
+      if (limited && reserve !== "Off") await this._setReservePhase(reserve);
       await fn();
     } catch (e) {
       this._pending = null;
@@ -183,6 +204,97 @@ export class MyenergiDeviceControls extends LitElement {
     return this._current() === value ? "pill on" : "pill";
   }
 
+  // --------------------------------------------------------- battery reserve
+
+  /** Reserve level in %, or null when the reserve isn't set up. */
+  private _reserve(): number | null {
+    const c = this._ctl;
+    if (!c?.reserve_entity || !this._st(c.reserve_state_entity)) return null;
+    const v = parseFloat(this._st(c.reserve_entity) ?? "");
+    return Number.isFinite(v) ? v : null;
+  }
+
+  /** Fast / Boost / Solar / Paused while a reserve run is on, otherwise undefined. */
+  private _reservePhase(): string | undefined {
+    if (this.device !== "zappi" || this._reserve() === null || !this._held()) return undefined;
+    const p = this._st(this._ctl?.reserve_state_entity);
+    return p === "Off" ? undefined : p;
+  }
+
+  private async _setReservePhase(option: string) {
+    const id = this._ctl?.reserve_state_entity;
+    if (!id || this._st(id) === option) return;
+    await this._call("input_select", "select_option", { entity_id: id, option });
+  }
+
+  /** Lowest, highest and step size, from the helper. Never below 50%. */
+  private _reserveRange(): { min: number; max: number; step: number } {
+    const a = this.hass?.states[this._ctl?.reserve_entity ?? ""]?.attributes ?? {};
+    return { min: Math.max(RESERVE_MIN, Number(a.min ?? RESERVE_MIN)), max: Number(a.max ?? 90), step: RESERVE_STEP };
+  }
+
+  private _stepReserve(dir: 1 | -1) {
+    const { min, max, step } = this._reserveRange();
+    const from = this._reserveDraft ?? this._reserve() ?? min;
+    this._reserveDraft = Math.min(max, Math.max(min, Math.round(from / step) * step + dir * step));
+    this._error = "";
+    // only the last tap in a quick run is saved
+    window.clearTimeout(this._reserveTimer);
+    this._reserveTimer = window.setTimeout(() => void this._saveReserve(), 700);
+  }
+
+  /** Save a level that's still waiting, so a run never starts on the old one. */
+  private async _saveReserve() {
+    window.clearTimeout(this._reserveTimer);
+    const value = this._reserveDraft;
+    if (value === null) return;
+    try {
+      await this._call("input_number", "set_value", { entity_id: this._ctl?.reserve_entity, value });
+    } catch (e) {
+      this._error = `Didn't go through: ${(e as Error).message}`;
+    } finally {
+      // keep a newer tap if one came in while saving
+      if (this._reserveDraft === value) this._reserveDraft = null;
+    }
+  }
+
+  private _batteryLevel(): number | null {
+    const v = parseFloat(this._st(this._ctl?.reserve_soc_entity ?? this.config?.battery?.soc_entity) ?? "");
+    return Number.isFinite(v) ? Math.round(v) : null;
+  }
+
+  private _renderReserve() {
+    const saved = this._reserve();
+    if (saved === null) return nothing;
+    const { min, max } = this._reserveRange();
+    const value = this._reserveDraft ?? saved;
+    const now = this._batteryLevel();
+    return html`
+      <div class="reserve" role="group" aria-label="Stop fast charging when batteries drop to">
+        <div class="reserve-top">
+          <span>Stop fast charging when batteries drop to</span>
+          <div class="step">
+            <button aria-label="Lower by ${RESERVE_STEP}%" ?disabled=${value <= min} @click=${() => this._stepReserve(-1)}>−</button>
+            <b aria-live="polite">${value}%</b>
+            <button aria-label="Raise by ${RESERVE_STEP}%" ?disabled=${value >= max} @click=${() => this._stepReserve(1)}>+</button>
+          </div>
+        </div>
+        <div class="msg">${now !== null && now <= value
+          ? `The batteries are at ${now}%, so Fast and boosts will use spare solar only.`
+          : `Then the car uses spare solar only.${now !== null ? ` Batteries now ${now}%.` : ""}`}</div>
+      </div>`;
+  }
+
+  /** What a reserve run is doing, for the box at the top. */
+  private _reserveText(phase: string): string {
+    const r = `${this._reserveDraft ?? this._reserve()}%`;
+    const end = "Goes back to automatic when the car is unplugged";
+    if (phase === "Fast") return `Fast until the batteries drop to ${r}, then spare solar only. ${end}.`;
+    if (phase === "Boost") return `Boosting until the batteries drop to ${r}, then spare solar only. ${end} or the boost finishes.`;
+    if (phase === "Paused") return `Paused until the batteries are back to ${r}. ${end}.`;
+    return `The batteries dropped to ${r}, so the car is on spare solar only. ${end}.`;
+  }
+
   // ----------------------------------------------------------------- zappi
 
   private _zappiMode(mode: string) {
@@ -194,8 +306,13 @@ export class MyenergiDeviceControls extends LitElement {
     window.clearTimeout(this._modeTimer);
     // only the last tap in a quick run is written to the zappi
     this._modeTimer = window.setTimeout(() => {
-      if (this._st(entity) === mode) { this._pending = null; return; }
-      void this._act(mode, () => this._call("select", "select_option", { entity_id: entity, option: mode }));
+      // Fast again after the reserve was reached still has to restart the run
+      if (this._st(entity) === mode && !(this._reserve() !== null && mode === "Fast" && this._reservePhase() !== "Fast")) {
+        this._pending = null;
+        return;
+      }
+      void this._act(mode, () => this._call("select", "select_option", { entity_id: entity, option: mode }), "",
+        mode === "Fast" ? "Fast" : "Off");
     }, MODE_DEBOUNCE_MS);
   }
 
@@ -203,7 +320,7 @@ export class MyenergiDeviceControls extends LitElement {
     const entity = this.config?.zappi?.mode_entity;
     if (!entity) return;
     void this._act(null, () => this._call("myenergi", "myenergi_boost", { entity_id: entity, amount: kwh }),
-      `Boost of ${kwh} kWh sent`);
+      `Boost of ${kwh} kWh sent`, this._reservePhase() === "Fast" ? "Fast" : "Boost");
   }
 
   private _zappiStopBoost() {
@@ -228,7 +345,8 @@ export class MyenergiDeviceControls extends LitElement {
       <div class="row">
         ${amounts.map((a) => html`<button class="chip" @click=${() => this._zappiBoost(a)}>+${a} kWh</button>`)}
         ${boosting ? html`<button class="chip ghost" @click=${() => this._zappiStopBoost()}>Stop boost</button>` : nothing}
-      </div>`;
+      </div>
+      ${this._renderReserve()}`;
   }
 
   // ------------------------------------------------------------------ eddi
@@ -321,6 +439,7 @@ export class MyenergiDeviceControls extends LitElement {
   private _renderWho() {
     if (!this._ctl?.hold_entity) return nothing;
     const held = this._held();
+    const phase = this._reservePhase();
     const ts = this._holdTs();
     const indefinite = held && ts - Date.now() / 1000 > INDEFINITE_AFTER_S;
     const until = new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -331,7 +450,7 @@ export class MyenergiDeviceControls extends LitElement {
         <ha-icon icon=${held ? "mdi:account" : "mdi:autorenew"}></ha-icon>
         <div class="who-text">
           <div class="who-title">${held ? "Set by a person" : "Automatic"}</div>
-          <div class="who-sub">${held
+          <div class="who-sub">${phase ? this._reserveText(phase) : held
             ? (indefinite ? "Stays this way until someone changes it back." : `Goes back to automatic at ${until}.`)
             : `The system is choosing. Pick a setting below to take over ${how}.`}</div>
         </div>
@@ -340,7 +459,7 @@ export class MyenergiDeviceControls extends LitElement {
   }
 
   private _renderKeep() {
-    if (!this._ctl?.hold_entity) return nothing;
+    if (!this._ctl?.hold_entity || this._reservePhase()) return nothing;
     return html`
       <label class="check">
         <input type="checkbox" .checked=${this._indefinite} @change=${(e: Event) => this._toggleIndefinite(e)} />

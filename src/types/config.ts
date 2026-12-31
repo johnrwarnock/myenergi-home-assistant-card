@@ -28,6 +28,15 @@ export interface HoldControls {
   modes?: string[];
   /** zappi: boost buttons in kWh. Default [5, 10, 20]. */
   boost_amounts?: number[];
+  /**
+   * zappi: battery level to keep (input_number, %). With reserve_state_entity,
+   * adds − / + buttons (5% steps, 50% minimum) for the level that ends Fast and boosts.
+   */
+  reserve_entity?: string;
+  /** zappi: input_select with Off / Fast / Boost / Solar / Paused, run by your automation. */
+  reserve_state_entity?: string;
+  /** zappi: battery level shown next to the reserve. Defaults to battery.soc_entity. */
+  reserve_soc_entity?: string;
   /** eddi: boost buttons in minutes. Default [30, 60]. */
   boost_times?: number[];
   /** eddi / libbi: operating-mode select. */

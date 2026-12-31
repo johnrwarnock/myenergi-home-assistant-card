@@ -70,6 +70,9 @@ zappi:
     hold_entity: input_datetime.em_manual_hold_zappi   # date + time helper
     modes: [Eco, Eco+, Fast]                            # charge mode pills
     boost_amounts: [5, 10, 20]                          # kWh, via myenergi.myenergi_boost
+    reserve_entity: input_number.em_zappi_reserve_soc   # optional: battery level to keep, %
+    reserve_state_entity: input_select.em_zappi_reserve # Off / Fast / Boost / Solar / Paused
+    reserve_soc_entity: sensor.combined_battery_soc     # defaults to battery.soc_entity
 eddi:
   controls:
     hold_entity: input_datetime.em_manual_hold_eddi
@@ -85,4 +88,6 @@ battery:
     dump_block_above: 95
 ```
 
-Every control also sets `hold_entity` to now + `hold_hours` (default 2), or to 2099 when "Keep my choice until I change it back" is ticked, and a person badge shows on the node until then. "Back to automatic" sets it to the past. The card only sets the helper: your automations need to skip a device while its helper is in the future, and hand it back when it ends.
+Every control also sets `hold_entity` to now + `hold_hours` (default 2), or to 2099 when "Keep my choice until I change it back" is ticked, and a person badge shows on the node until then. "Back to automatic" sets it to the past. With `reserve_entity` and `reserve_state_entity` set, "Stop fast charging when batteries drop to" appears on the zappi pop-up, with − / + buttons in 5% steps and a 50% minimum. Fast and boosts set `reserve_state_entity` to `Fast` or `Boost` and hold until released; your automation watches the battery level, switches the zappi to Eco+ at the reserve and moves the state on to `Solar` or `Paused`.
+
+The card only sets the helpers: your automations need to skip a device while its helper is in the future, and hand it back when it ends.
