@@ -2,6 +2,7 @@ import { LitElement, html, css, nothing } from "lit";
 import { property, state } from "lit/decorators.js";
 import { COLORS } from "../layout/theme.js";
 import type { CardConfig, HoldControls } from "../types/config.js";
+import { CONTROLS_TAG } from "../tags.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Hass = any;
@@ -487,6 +488,6 @@ export class MyenergiDeviceControls extends LitElement {
   }
 }
 
-if (!customElements.get("myenergi-device-controls")) {
-  customElements.define("myenergi-device-controls", MyenergiDeviceControls);
+if (!customElements.get(CONTROLS_TAG)) {
+  customElements.define(CONTROLS_TAG, MyenergiDeviceControls);
 }

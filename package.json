@@ -1,7 +1,7 @@
 {
   "name": "myenergi-flow-card",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "myenergi-style radial energy flow card for Home Assistant",
   "keywords": [
@@ -16,7 +16,12 @@
   "scripts": {
     "build": "rollup -c rollup.config.mjs",
     "watch": "rollup -c rollup.config.mjs --watch",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:dev": "DEV=1 rollup -c rollup.config.mjs",
+    "watch:dev": "DEV=1 rollup -c rollup.config.mjs --watch",
+    "deploy:dev": "./scripts/deploy-dev.sh",
+    "sync:test-view": "./scripts/sync-test-view.py",
+    "test": "node test/priority-order.test.mjs"
   },
   "devDependencies": {
     "@rollup/plugin-node-resolve": "^15.2.3",

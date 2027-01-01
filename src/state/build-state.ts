@@ -171,6 +171,7 @@ export function buildState(hass: HassLike, cfg: CardConfig): CardState {
         active: eddiActive,
         complete: eddiAtMaxTemp,
         boosting: hasStatus(eddiStatus, BOOST_RE),
+        paused: !eddiActive && !eddiAtMaxTemp && hasStatus(eddiStatus, /\b(?:paused|stopped|waiting)\b/i),
         held: isHeld(hass, cfg.eddi.controls?.hold_entity),
         heater: eddiActive ? heaterLabel(readText(hass, cfg.eddi.heater_entity)) : undefined,
         tapEntity: cfg.eddi.tap_entity ?? cfg.eddi.power_entity,

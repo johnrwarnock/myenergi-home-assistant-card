@@ -1,9 +1,10 @@
 import type { CardConfig } from "../types/config.js";
 import type { HassLike } from "./build-state.js";
+import { CARD_TAG } from "../tags.js";
 
 /** Fake hass + config used by preview.html and the card picker preview. */
 export const DUMMY_CONFIG: CardConfig = {
-  type: "custom:myenergi-flow-card",
+  type: `custom:${CARD_TAG}`,
   hub: { self_consumption_entity: "sensor.demo_self" },
   solar: { power_entity: "sensor.demo_solar", daily_entity: "sensor.demo_solar_today" },
   home: { power_entity: "sensor.demo_home" },
