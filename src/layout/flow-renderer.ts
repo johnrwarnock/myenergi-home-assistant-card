@@ -15,6 +15,9 @@ function chevDuration(powerW: number, speed: string): number {
   return Math.max(0.6, Math.min(3, 7500 / abs));
 }
 
+/** At or above this flow, a spoke carries two chevrons instead of one. */
+const TWO_CHEVRONS_W = 2000;
+
 /** Width of the soft band: wider for bigger flows, as in the myenergi app. */
 function spokeWidth(powerW: number): number {
   return Math.min(18, 5 + Math.sqrt(Math.max(0, powerW) / 1000) * 4.5);
@@ -55,19 +58,21 @@ export function renderSpokes(
       return svg`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
         stroke="${COLORS.spokeTrack}" stroke-width="2.5" stroke-linecap="round"/>`;
     }
-    // A soft band in the flow's colour, with a single chevron riding along it.
+    // A soft band in the flow's colour, with chevrons riding along it: one, or two
+    // (half a cycle apart) once the flow reaches 2 kW.
+    const count = Math.abs(spoke.powerW) >= TWO_CHEVRONS_W ? 2 : 1;
     return svg`
       <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
         stroke="${spoke.chevronColor}" stroke-width="${width}" stroke-linecap="butt" opacity="0.42"/>
       ${
         dur > 0
-          ? svg`
+          ? Array.from({ length: count }, (_, i) => svg`
               <g>
-                <animateMotion dur="${dur}s" repeatCount="indefinite" rotate="auto"
+                <animateMotion dur="${dur}s" begin="${(-dur * i) / count}s" repeatCount="indefinite" rotate="auto"
                   path="M ${x1} ${y1} L ${x2} ${y2}"/>
                 <path d="M -4 -6.5 L 2.5 0 L -4 6.5" fill="none" stroke="${spoke.chevronColor}"
                   stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-              </g>`
+              </g>`)
           : nothing
       }
     `;
