@@ -1,0 +1,28 @@
+{
+  "_comment": "Copy to local.json (not committed) and fill in. ssh_host: an ~/.ssh/config alias for the Advanced SSH add-on. source_dashboard: url_path of the dashboard holding your flow card. dev_overlay: extra card config for the dev copy only.",
+  "ssh_host": "ha-ssh",
+  "source_dashboard": "lovelace",
+  "dev_dashboard": "myenergi-dev",
+  "dev_overlay": {
+    "priorities": {
+      "devices": [
+        {
+          "node": "zappi",
+          "entity": "number.zappi_device_priority",
+          "target_entity": "input_number.em_priority_zappi"
+        },
+        {
+          "node": "eddi",
+          "entity": "number.eddi_device_priority",
+          "target_entity": "input_number.em_priority_eddi"
+        },
+        {
+          "node": "battery",
+          "name": "libbi",
+          "entity": "number.libbi_device_priority",
+          "target_entity": "input_number.em_priority_libbi"
+        }
+      ]
+    }
+  }
+}

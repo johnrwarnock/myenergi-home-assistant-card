@@ -68,6 +68,32 @@ export interface NodeConfig {
   controls?: HoldControls;
 }
 
+/** One device in the priority editor. */
+export interface PriorityDevice {
+  /** Which node's name, icon and colour to use. */
+  node: "zappi" | "eddi" | "battery";
+  /** The device's myenergi priority (number entity, 1 = first for surplus). */
+  entity: string;
+  /**
+   * Optional helper (input_number) holding the chosen priority. When set, the
+   * card writes this instead of `entity`, and an automation copies it to the
+   * device. Use it if an automation keeps priorities in line.
+   */
+  target_entity?: string;
+  /** Override the node's name. */
+  name?: string;
+}
+
+/**
+ * Drag-and-drop device priority, as in the myenergi app. Long-press a listed
+ * node (or use the button in its pop-up) to open it.
+ */
+export interface PriorityConfig {
+  /** Pop-up heading. Default "Device priority". */
+  title?: string;
+  devices: PriorityDevice[];
+}
+
 export interface CardConfig {
   type: string;
   /** Optional header text. Omit for no header. */
@@ -86,6 +112,8 @@ export interface CardConfig {
      * Takes priority over tap_action.
      */
     popup?: PopupConfig;
+    /** false hides the leaf and shows the percentage larger. Default true. */
+    show_leaf?: boolean;
   };
 
   home?: NodeConfig;
@@ -109,7 +137,7 @@ export interface CardConfig {
 
   /** Grid connection, or generator for off-grid sites. */
   grid?: NodeConfig & {
-    /** Hide the node (keeping its slot) while it's idle. Handy for generators. */
+    /** Hide the node while it's idle; the others spread out to fill the ring. Handy for generators. */
     hide_when_idle?: boolean;
   };
 
@@ -135,6 +163,8 @@ export interface CardConfig {
     /** e.g. sensor.eddi_active_heater — shows 1 or 2 on the node while heating */
     heater_entity?: string;
   };
+
+  priorities?: PriorityConfig;
 
   display?: {
     flow_animation_speed?: "auto" | "fast" | "slow" | "off";

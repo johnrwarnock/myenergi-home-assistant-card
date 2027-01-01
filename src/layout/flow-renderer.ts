@@ -1,4 +1,4 @@
-import { svg } from "lit";
+import { svg, nothing } from "lit";
 import type { NodePosition } from "./radial-layout.js";
 import type { SpokeDef } from "../types/flow.js";
 import { CENTRE_X, CENTRE_Y, HUB_R, NODE_R, COLORS } from "./theme.js";
@@ -15,17 +15,9 @@ function chevDuration(powerW: number, speed: string): number {
   return Math.max(0.6, Math.min(3, 7500 / abs));
 }
 
-/** Chevrons on a spoke: 1–2 for light flows, rising to a maximum of 4. */
-function chevCount(powerW: number): number {
-  const abs = Math.abs(powerW);
-  if (abs < 300) return 1;
-  if (abs < 1500) return 2;
-  if (abs < 5000) return 3;
-  return 4;
-}
-
+/** Width of the soft band: wider for bigger flows, as in the myenergi app. */
 function spokeWidth(powerW: number): number {
-  return Math.min(8, 2 + Math.sqrt(Math.max(0, powerW) / 1000) * 2);
+  return Math.min(18, 5 + Math.sqrt(Math.max(0, powerW) / 1000) * 4.5);
 }
 
 export function renderSpokes(
@@ -56,38 +48,27 @@ export function renderSpokes(
       spoke.direction === "in" ? [nx, ny, hx, hy] : [hx, hy, nx, ny];
 
     const dur = chevDuration(spoke.powerW, animSpeed);
-    const isActive = spoke.direction !== "idle" && dur > 0;
+    const flowing = spoke.direction !== "idle";
     const width = spokeWidth(spoke.powerW);
-    const count = chevCount(spoke.powerW);
 
+    if (!flowing) {
+      return svg`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
+        stroke="${COLORS.spokeTrack}" stroke-width="2.5" stroke-linecap="round"/>`;
+    }
+    // A soft band in the flow's colour, with a single chevron riding along it.
     return svg`
       <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
-        stroke="${COLORS.spokeTrack}" stroke-width="2" stroke-linecap="round"/>
+        stroke="${spoke.chevronColor}" stroke-width="${width}" stroke-linecap="butt" opacity="0.42"/>
       ${
-        isActive
+        dur > 0
           ? svg`
-              <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
-                stroke="${spoke.chevronColor}" stroke-width="${width}" stroke-linecap="round" opacity="0.45"/>
-              ${Array.from({ length: count }, (_, i) => i).map(
-                (index) => svg`
-                  <g>
-                    <animateMotion
-                      dur="${dur}s"
-                      begin="${(-dur * index) / count}s"
-                      repeatCount="indefinite"
-                      rotate="auto"
-                      path="M ${x1} ${y1} L ${x2} ${y2}"/>
-                    <path d="M -5 -5 L 0 0 L -5 5"
-                      fill="none"
-                      stroke="${spoke.chevronColor}"
-                      stroke-width="${Math.max(1.5, width * 0.42)}"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"/>
-                  </g>
-                `
-              )}
-            `
-          : ""
+              <g>
+                <animateMotion dur="${dur}s" repeatCount="indefinite" rotate="auto"
+                  path="M ${x1} ${y1} L ${x2} ${y2}"/>
+                <path d="M -4 -6.5 L 2.5 0 L -4 6.5" fill="none" stroke="${spoke.chevronColor}"
+                  stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </g>`
+          : nothing
       }
     `;
   });

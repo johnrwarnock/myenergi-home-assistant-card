@@ -11,19 +11,26 @@ export const COLORS = {
   text: "#ffffff",
   muted: "#cecdcd",
   dim: "#6b6b6b",
+  /** Idle node: a flat dark disc. */
+  idleFill: "#2e2e2e",
+  idleIcon: "#8a8a8a",
+  badge: "#0b0b0b",
   spokeTrack: "rgba(255,255,255,0.12)",
 } as const;
 
-export const HUB_R = 40;
-export const NODE_R = 34;
+export const HUB_R = 44;
+export const NODE_R = 39;
 export const NODE_ICON_SIZE = NODE_R * 2 * 0.65;
-export const ORBIT_R = 140;
+export const ORBIT_R = 146;
 
 /** Card SVG viewBox dimensions */
 export const SVG_W = 380;
-export const SVG_H = 440;
+export const SVG_H = 458;
 export const CENTRE_X = SVG_W / 2;
-export const CENTRE_Y = 218;
+export const CENTRE_Y = 228;
 
-/** Clockwise node order from 12 o'clock. */
-export const SLOT_ORDER = ["home", "solar", "battery", "eddi", "zappi", "grid"] as const;
+/**
+ * Clockwise slots from 12 o'clock, as in the myenergi app: house, grid/generator, solar,
+ * then the devices (battery, eddi, zappi by default; their order follows priority).
+ */
+export const SLOT_ORDER = ["home", "grid", "solar", "battery", "eddi", "zappi"] as const;

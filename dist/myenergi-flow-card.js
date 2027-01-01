@@ -78,19 +78,21 @@ const COLORS = {
     text: "#ffffff",
     muted: "#cecdcd",
     dim: "#6b6b6b",
+    /** Idle node: a flat dark disc. */
+    idleFill: "#2e2e2e",
+    idleIcon: "#8a8a8a",
+    badge: "#0b0b0b",
     spokeTrack: "rgba(255,255,255,0.12)",
 };
-const HUB_R = 40;
-const NODE_R = 34;
+const HUB_R = 44;
+const NODE_R = 39;
 const NODE_ICON_SIZE = NODE_R * 2 * 0.65;
-const ORBIT_R = 140;
+const ORBIT_R = 146;
 /** Card SVG viewBox dimensions */
 const SVG_W = 380;
-const SVG_H = 440;
+const SVG_H = 458;
 const CENTRE_X = SVG_W / 2;
-const CENTRE_Y = 218;
-/** Clockwise node order from 12 o'clock. */
-const SLOT_ORDER = ["home", "solar", "battery", "eddi", "zappi", "grid"];
+const CENTRE_Y = 228;
 
 const cardStyles = i$3 `
   @font-face {
@@ -161,6 +163,84 @@ const cardStyles = i$3 `
     outline: none;
   }
 
+  .pressable {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  /* Nodes and spokes swing round the hub to their new slot when the priority order changes.
+     The transforms share one function list, so the angle is what animates: they travel along the ring. */
+  .node-pos {
+    transform-origin: 0 0;
+    transition: transform 420ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms;
+  }
+  .pivot {
+    transition: transform 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .node-pos.dragging, .pivot.dragging {
+    transition: none;
+  }
+  .node-pos.dragging {
+    filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.7));
+  }
+  .spokes, .hub-layer {
+    transition: opacity 200ms;
+  }
+  .node-fixed {
+    transition: opacity 200ms;
+  }
+  .arranging .spokes, .arranging .hub-layer, .node-fixed.faded {
+    opacity: 0.3;
+    pointer-events: none;
+  }
+  .arranging .pressable {
+    cursor: grab;
+    touch-action: none;
+  }
+  .node-pos.dragging .pressable {
+    cursor: grabbing;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .node-pos, .pivot { transition: none; }
+  }
+
+  .rail {
+    pointer-events: none;
+    animation: rail-in 250ms ease-out;
+  }
+  @keyframes rail-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  .arrange {
+    padding: 0 16px 14px;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--secondary-text-color, #cecdcd);
+  }
+  .arrange-top {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .arrange-top span { flex: 1; }
+  .done {
+    flex: none;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    border-radius: 999px;
+    padding: 8px 18px;
+    color: #111;
+    background: #ffffff;
+    border: 0;
+  }
+  .arrange-msg { margin-top: 8px; }
+  .arrange-msg.err { color: #f91561; }
+
   .tappable:focus-visible > circle:first-child {
     stroke: #ffffff55;
     stroke-width: 1.5;
@@ -214,19 +294,9 @@ function chevDuration(powerW, speed) {
         return 6;
     return Math.max(0.6, Math.min(3, 7500 / abs));
 }
-/** Chevrons on a spoke: 1–2 for light flows, rising to a maximum of 4. */
-function chevCount(powerW) {
-    const abs = Math.abs(powerW);
-    if (abs < 300)
-        return 1;
-    if (abs < 1500)
-        return 2;
-    if (abs < 5000)
-        return 3;
-    return 4;
-}
+/** Width of the soft band: wider for bigger flows, as in the myenergi app. */
 function spokeWidth(powerW) {
-    return Math.min(8, 2 + Math.sqrt(Math.max(0, powerW) / 1000) * 2);
+    return Math.min(18, 5 + Math.sqrt(Math.max(0, powerW) / 1000) * 4.5);
 }
 function renderSpokes(spokes, positions, animSpeed = "auto") {
     const posMap = new Map(positions.map((p) => [p.id, p]));
@@ -247,55 +317,54 @@ function renderSpokes(spokes, positions, animSpeed = "auto") {
         // Draw the animated line in the direction of flow
         const [x1, y1, x2, y2] = spoke.direction === "in" ? [nx, ny, hx, hy] : [hx, hy, nx, ny];
         const dur = chevDuration(spoke.powerW, animSpeed);
-        const isActive = spoke.direction !== "idle" && dur > 0;
+        const flowing = spoke.direction !== "idle";
         const width = spokeWidth(spoke.powerW);
-        const count = chevCount(spoke.powerW);
+        if (!flowing) {
+            return w `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
+        stroke="${COLORS.spokeTrack}" stroke-width="2.5" stroke-linecap="round"/>`;
+        }
+        // A soft band in the flow's colour, with a single chevron riding along it.
         return w `
       <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
-        stroke="${COLORS.spokeTrack}" stroke-width="2" stroke-linecap="round"/>
-      ${isActive
+        stroke="${spoke.chevronColor}" stroke-width="${width}" stroke-linecap="butt" opacity="0.42"/>
+      ${dur > 0
             ? w `
-              <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
-                stroke="${spoke.chevronColor}" stroke-width="${width}" stroke-linecap="round" opacity="0.45"/>
-              ${Array.from({ length: count }, (_, i) => i).map((index) => w `
-                  <g>
-                    <animateMotion
-                      dur="${dur}s"
-                      begin="${(-dur * index) / count}s"
-                      repeatCount="indefinite"
-                      rotate="auto"
-                      path="M ${x1} ${y1} L ${x2} ${y2}"/>
-                    <path d="M -5 -5 L 0 0 L -5 5"
-                      fill="none"
-                      stroke="${spoke.chevronColor}"
-                      stroke-width="${Math.max(1.5, width * 0.42)}"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"/>
-                  </g>
-                `)}
-            `
-            : ""}
+              <g>
+                <animateMotion dur="${dur}s" repeatCount="indefinite" rotate="auto"
+                  path="M ${x1} ${y1} L ${x2} ${y2}"/>
+                <path d="M -4 -6.5 L 2.5 0 L -4 6.5" fill="none" stroke="${spoke.chevronColor}"
+                  stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </g>`
+            : A}
     `;
     });
 }
 
-const icon = (paths) => w `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.75"
+const icon = (paths) => w `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.95"
     stroke-linecap="round" stroke-linejoin="round" width="${NODE_ICON_SIZE}" height="${NODE_ICON_SIZE}">${paths}</svg>`;
 const homeIcon = (mood = "neutral") => icon(w `
-    <path d="M3 9.5 12 3l9 6.5V21a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.5z"/>
+    <path d="M2.5 11.5 12 3.8l9.5 7.7"/>
+    <path d="M5 9.6v10.9h14V9.6"/>
+    <path d="M15.6 6.6V4h2.4v4.5"/>
+    <circle cx="9.6" cy="13" r=".7" fill="currentColor" stroke="none"/>
+    <circle cx="14.4" cy="13" r=".7" fill="currentColor" stroke="none"/>
     ${mood === "smile"
-    ? w `<circle cx="9" cy="11" r=".55" fill="currentColor"/><circle cx="15" cy="11" r=".55" fill="currentColor"/><path d="M9 15q3 3 6 0"/>`
+    ? w `<path d="M9.8 16.1q2.2 2.1 4.4 0"/>`
     : mood === "frown"
-        ? w `<circle cx="9" cy="11" r=".55" fill="currentColor"/><circle cx="15" cy="11" r=".55" fill="currentColor"/><path d="M9 16q3-3 6 0"/>`
-        : w `<path d="M9 11v.1m6-.1v.1M9 15h6"/>`}
+        ? w `<path d="M9.8 17.6q2.2-2.1 4.4 0"/>`
+        : w `<path d="M10 16.8h4"/>`}
   `);
 const gridIcon = () => icon(w `
-    <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
-    <circle cx="12" cy="12" r="3"/>
+    <path d="M12 2.5 7.6 21.5M12 2.5l4.4 19"/>
+    <path d="M5 7h14M6.5 10.5h11"/>
+    <path d="M10.6 7l3.6 3.5-5 5 6.2 6M13.4 7l-3.6 3.5 5 5-6.2 6"/>
   `);
 const solarIcon = () => icon(w `
-    <circle cx="12" cy="12" r="4"/>
-    <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/>
+    <path d="M9.2 6.2a2.8 2.8 0 0 1 5.6 0"/>
+    <path d="M12 1.6v1.3M8.3 3.1l.9.9M15.7 3.1l-.9.9M6.8 6.2h1.1M16.1 6.2h1.1"/>
+    <path d="M4.6 8.4h14.8l2 7.6H2.6z"/>
+    <path d="M3.6 12.2h16.8M9.6 8.4 9 16M14.4 8.4l.6 7.6"/>
+    <path d="M12 16v3.6M8.6 20.5h6.8"/>
   `);
 const libbiIcon = (socPct = null) => {
     const filledBars = socPct === null ? 0 : Math.floor(Math.max(0, Math.min(100, socPct)) / 10);
@@ -304,22 +373,26 @@ const libbiIcon = (socPct = null) => {
       <rect x="6" y="4" width="12" height="18" rx="2"/>
       <path d="M10 2h4"/>
       ${Array.from({ length: 10 }, (_, i) => w `<path d="M8 ${6.5 + (9 - i) * 1.45}h8"
-          stroke-width="0.4"
+          stroke-width="0.6"
           opacity="${i < filledBars ? 1 : 0.25}"/>`)}
     </g>
   `);
 };
 const zappiIcon = () => icon(w `
-    <path d="M2 12V8a4 4 0 0 1 4-4h5"/>
-    <path d="M11 2h3a2 2 0 0 1 2 2v3h-5zM16 3h3m-3 3h3"/>
-    <path d="M3 17v-4l2-5a2 2 0 0 1 2-1h7l4 5 3 1v4H3z"/>
-    <circle cx="7" cy="17" r="1.5"/>
-    <circle cx="17" cy="17" r="1.5"/>
+    <!-- the sill stops at each wheel instead of running through it -->
+    <path d="M5.6 17.2H3v-3.4l1.7-3.6a2 2 0 0 1 1.8-1.1h8.1a2 2 0 0 1 1.6.8l2.5 3.3 1.5.5a1.4 1.4 0 0 1 .9 1.3v2.2h-2.6"/>
+    <path d="M9.2 17.2h5.6"/>
+    <circle cx="7.4" cy="17.4" r="1.8"/>
+    <circle cx="16.6" cy="17.4" r="1.8"/>
+    <path d="M4.2 10.6V8.6a3.8 3.8 0 0 1 3.8-3.8h6.4"/>
+    <path d="M14.4 3.2h2.8v3.2h-2.8zM17.2 4h1.9M17.2 5.6h1.9"/>
   `);
 const eddiIcon = () => icon(w `
-    <path d="M21 22V6a4 4 0 0 0-4-4h-5a4 4 0 0 0-4 4v3"/>
-    <path d="M3 11q1-3 4-3h5q3 0 4 3l1 2H2z"/>
-    <path d="M4 16v2m4-2v2m4-2v2m4-2v2"/>
+    <path d="M5.2 20.5a2 2 0 0 1-2-2V8.4a3 3 0 0 1 3-3h3.6a3 3 0 0 1 3 3v10.1a2 2 0 0 1-2 2z"/>
+    <path d="M3.2 16.8h9.6"/>
+    <path d="M8 5.4V3.6A1.6 1.6 0 0 1 9.6 2h6.2a2 2 0 0 1 2 2v2.4"/>
+    <path d="M15.2 6.6h5.2"/>
+    <path d="M16 9.2l-.4 1.6M17.8 9.2v1.6M19.6 9.2l.4 1.6"/>
   `);
 const leafIcon = () => w `<svg viewBox="0 0 24 24" width="20" height="20">
     <path fill="#55FF00" d="M2 1c8 0 15 3 18 9 3 6-1 12-7 13C7 24 2 18 2 11 2 7 2 3 2 1z"/>
@@ -500,6 +573,7 @@ function buildState(hass, cfg) {
             active: eddiActive,
             complete: eddiAtMaxTemp,
             boosting: hasStatus(eddiStatus, BOOST_RE),
+            paused: !eddiActive && !eddiAtMaxTemp && hasStatus(eddiStatus, /\b(?:paused|stopped|waiting)\b/i),
             held: isHeld(hass, cfg.eddi.controls?.hold_entity),
             heater: eddiActive ? heaterLabel(readText(hass, cfg.eddi.heater_entity)) : undefined,
             tapEntity: cfg.eddi.tap_entity ?? cfg.eddi.power_entity,
@@ -600,9 +674,12 @@ function buildState(hass, cfg) {
     };
 }
 
+const CARD_TAG = "myenergi-flow-card";
+const CONTROLS_TAG = CARD_TAG.replace("-flow-card", "-device-controls");
+
 /** Fake hass + config used by preview.html and the card picker preview. */
 const DUMMY_CONFIG = {
-    type: "custom:myenergi-flow-card",
+    type: `custom:${CARD_TAG}`,
     hub: { self_consumption_entity: "sensor.demo_self" },
     solar: { power_entity: "sensor.demo_solar", daily_entity: "sensor.demo_solar_today" },
     home: { power_entity: "sensor.demo_home" },
@@ -1143,13 +1220,185 @@ __decorate([
 __decorate([
     r()
 ], MyenergiDeviceControls.prototype, "_reserveDraft", void 0);
-if (!customElements.get("myenergi-device-controls")) {
-    customElements.define("myenergi-device-controls", MyenergiDeviceControls);
+if (!customElements.get(CONTROLS_TAG)) {
+    customElements.define(CONTROLS_TAG, MyenergiDeviceControls);
 }
 
-function formatPower(w) {
-    const abs = Math.abs(w);
-    return `${(abs / 1000).toFixed(1)} kW`;
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+/** Move `id` to `drop` in `levels` (computed against the original levels). */
+function applyDrop(levels, id, drop) {
+    const out = [];
+    levels.forEach((lvl, i) => {
+        if (drop.kind === "insert" && drop.index === i)
+            out.push([id]);
+        const rest = lvl.filter((d) => d !== id);
+        if (drop.kind === "join" && drop.index === i)
+            rest.push(id);
+        out.push(rest);
+    });
+    if (drop.kind === "insert" && drop.index >= levels.length)
+        out.push([id]);
+    return out.filter((l) => l.length > 0);
+}
+/** Every drop position, top to bottom: insert 0, join 0, insert 1, join 1 … insert n. */
+function allDrops(n) {
+    const out = [];
+    for (let i = 0; i < n; i++)
+        out.push({ kind: "insert", index: i }, { kind: "join", index: i });
+    out.push({ kind: "insert", index: n });
+    return out;
+}
+/** Arrow-key move: the nearest position up (-1) or down (+1) that changes the order, or null. */
+function stepMove(levels, id, step) {
+    const drops = allDrops(levels.length);
+    const at = levels.findIndex((l) => l.includes(id));
+    if (at < 0)
+        return null;
+    for (let pos = 2 * at + 1 + step; pos >= 0 && pos < drops.length; pos += step) {
+        const next = applyDrop(levels, id, drops[pos]);
+        if (!same(next, levels))
+            return next;
+    }
+    return null;
+}
+/** Priority number (1 = first) for each device. */
+function toPriorities(levels) {
+    const out = {};
+    levels.forEach((lvl, i) => lvl.forEach((id) => (out[id] = i + 1)));
+    return out;
+}
+// ---------------------------------------------------------------- ring layout
+/** Default clockwise order of the devices on the ring (between solar and grid). */
+const DEVICE_CLOCKWISE = ["battery", "eddi", "zappi"];
+/**
+ * Devices clockwise round the ring, lowest priority first, so priority 1 sits
+ * next to the house on its left (going anticlockwise from the house = priority order).
+ * Devices sharing a level keep their default order. Devices with no priority go first.
+ */
+function clockwiseDevices(levels, visible) {
+    const listed = levels.flat();
+    const byDefault = (a, b) => DEVICE_CLOCKWISE.indexOf(a) - DEVICE_CLOCKWISE.indexOf(b);
+    const unlisted = visible.filter((d) => !listed.includes(d)).sort(byDefault);
+    const ordered = [...levels].reverse().flatMap((l) => [...l].sort(byDefault));
+    return [...unlisted, ...ordered.filter((d) => visible.includes(d))];
+}
+/**
+ * Fractional slot index of a pointer at `angle` (degrees clockwise from 12
+ * o'clock) along the device slots at `slotAngles` (clockwise, ascending).
+ * The gap between the last and first slot (through the house) is split in half.
+ */
+function ringCoordinate(angle, slotAngles) {
+    const m = slotAngles.length;
+    if (m <= 1)
+        return 0;
+    const first = slotAngles[0];
+    const span = slotAngles[m - 1] - first;
+    const gap = 360 - span;
+    let rel = (((angle - first) % 360) + 360) % 360;
+    if (rel > span + gap / 2)
+        rel -= 360;
+    if (rel <= 0)
+        return Math.max(-0.49, rel / (slotAngles[1] - first));
+    if (rel >= span)
+        return Math.min(m - 1 + 0.49, m - 1 + (rel - span) / (slotAngles[m - 1] - slotAngles[m - 2]));
+    let k = 0;
+    while (slotAngles[k + 1] - first < rel)
+        k++;
+    return k + (rel - (slotAngles[k] - first)) / (slotAngles[k + 1] - slotAngles[k]);
+}
+/** Within this many slots of another device, a drop shares its level. */
+const JOIN_RADIUS = 0.3;
+/**
+ * Where device `id`, dragged to ring coordinate `u`, lands. Measured against the
+ * layout before the drag (`baseCw`), so the preview moving nodes around can't make
+ * the target flicker. Null when it wouldn't change anything.
+ */
+function ringDrop(levels, id, baseCw, u) {
+    const others = baseCw.map((d, i) => ({ d, i })).filter((o) => o.d !== id);
+    const over = others.find((o) => Math.abs(u - o.i) < JOIN_RADIUS);
+    const result = (drop) => (same(applyDrop(levels, id, drop), levels) ? null : drop);
+    if (over) {
+        const index = levels.findIndex((l) => l.includes(over.d));
+        return index < 0 ? null : result({ kind: "join", index });
+    }
+    // others clockwise-before the pointer = the dragged device's clockwise position
+    const want = others.filter((o) => o.i < u).length;
+    let best = null;
+    let bestDiff = Infinity;
+    for (const drop of allDrops(levels.length)) {
+        if (drop.kind !== "insert")
+            continue;
+        const at = clockwiseDevices(applyDrop(levels, id, drop), baseCw).indexOf(id);
+        const diff = Math.abs(at - want);
+        if (diff < bestDiff) {
+            best = drop;
+            bestDiff = diff;
+        }
+    }
+    return best ? result(best) : null;
+}
+
+const DEFAULT_NAMES = { zappi: "zappi", eddi: "eddi", battery: "libbi" };
+function num(hass, entity) {
+    const s = entity ? hass?.states?.[entity]?.state : undefined;
+    const n = s === undefined ? NaN : Number(s);
+    return Number.isFinite(n) ? n : null;
+}
+/** The chosen priority: the helper if there is one, else the device's own. */
+function chosenPriority(hass, d) {
+    return num(hass, d.target_entity ?? d.entity);
+}
+/** Levels from Home Assistant, highest first. Devices with no reading go last, on their own. */
+function levelsFromHass(hass, devices) {
+    const known = devices.filter((d) => chosenPriority(hass, d) !== null);
+    const values = [...new Set(known.map((d) => chosenPriority(hass, d)))].sort((a, b) => a - b);
+    const levels = values.map((v) => known.filter((d) => chosenPriority(hass, d) === v).map((d) => d.node));
+    for (const d of devices)
+        if (chosenPriority(hass, d) === null)
+            levels.push([d.node]);
+    return levels;
+}
+/** The device hasn't caught up with the chosen priority yet (helper set, device not updated). */
+function lagging(hass, d) {
+    if (!d.target_entity)
+        return false;
+    const want = num(hass, d.target_entity);
+    const have = num(hass, d.entity);
+    return want !== null && have !== null && want !== have;
+}
+/** Write the new order: only the devices whose number changes. */
+async function writeLevels(hass, devices, next) {
+    const prio = toPriorities(next);
+    await Promise.all(devices
+        .filter((d) => prio[d.node] !== undefined && chosenPriority(hass, d) !== prio[d.node])
+        .map((d) => {
+        const entity = d.target_entity ?? d.entity;
+        const domain = entity.startsWith("input_number.") ? "input_number" : "number";
+        return hass.callService(domain, "set_value", { entity_id: entity, value: prio[d.node] });
+    }));
+}
+/** What libbi will and won't power, given the order. libbi only powers devices above it. */
+function libbiNote(levels, name) {
+    const at = levels.findIndex((l) => l.includes("battery"));
+    if (at < 0)
+        return "";
+    const others = levels.flat().filter((id) => id !== "battery");
+    if (!others.length)
+        return "";
+    const list = (ids, joiner = " and ") => ids.map(name).join(joiner);
+    const above = levels.slice(0, at).flat();
+    const notAbove = others.filter((id) => !above.includes(id));
+    const libbi = name("battery");
+    if (!above.length)
+        return `${libbi} is first, so it won't power ${list(others, " or ")} from the battery. It still powers the house.`;
+    if (!notAbove.length)
+        return `${libbi} is last, so it can power ${list(above)} from the battery.`;
+    return `${libbi} can power ${list(above)} from the battery, but not ${list(notAbove, " or ")}: it only powers devices ahead of it.`;
+}
+
+/** CSS transform that puts something drawn at the origin on the ring at `angle`, upright. */
+function orbit(angle) {
+    return `translate(${CENTRE_X}px, ${CENTRE_Y}px) rotate(${angle}deg) translate(0px, ${-ORBIT_R}px) rotate(${-angle}deg)`;
 }
 class MyenergiFlowCard extends i {
     constructor() {
@@ -1157,10 +1406,34 @@ class MyenergiFlowCard extends i {
         this.hass = null;
         this._config = null;
         this._popup = null;
-        this._popupCard = null;
-        this._popupControls = null;
+        /** Elements in the open pop-up that need live hass updates. */
+        this._popupLive = [];
+        // ---- device priority: long-press a device to arrange the ring (order round the ring = priority)
+        /** Arrange mode: devices can be dragged round the ring. */
+        this._arrange = false;
+        /** Device being dragged, its angle round the centre (degrees clockwise from 12), and where it would land. */
+        this._drag = null;
+        /** Order picked here, shown until Home Assistant reports it. */
+        this._prioDraft = null;
+        this._prioError = "";
+        this._prioSavedAt = 0;
+        this._prioDraftSince = 0;
+        this._press = null;
+        /** The click that follows a drag or long-press mustn't count as a tap. */
+        this._suppressClickUntil = 0;
+        /** Device order and slot positions from the last render, the base for a new drag. */
+        this._layout = { cw: [], positions: [] };
+        this._arrangeKey = (e) => { if (e.key === "Escape")
+            this._exitArrange(); };
         this._popupKey = (e) => { if (e.key === "Escape")
             this._closePopup(); };
+        this._prioName = (id) => this._prioDevices.find((d) => d.node === id)?.name ?? this._config?.[id]?.name ?? DEFAULT_NAMES[id];
+        /** Stop the page scrolling under a finger that's dragging a device. */
+        this._touchMove = {
+            handleEvent: (e) => { if (this._drag || this._press?.longPressed)
+                e.preventDefault(); },
+            passive: false,
+        };
     }
     setConfig(config) {
         if (!config)
@@ -1179,10 +1452,9 @@ class MyenergiFlowCard extends i {
     /** Only re-render when an entity we care about changes. */
     shouldUpdate(changed) {
         // keep the pop-up's card live even when the flow card itself doesn't re-render
-        if (this._popupCard && changed.has("hass"))
-            this._popupCard.hass = this.hass;
-        if (this._popupControls && changed.has("hass"))
-            this._popupControls.hass = this.hass;
+        if (changed.has("hass"))
+            for (const el of this._popupLive)
+                el.hass = this.hass;
         if (changed.has("_config") || !this._config)
             return true;
         const oldHass = changed.get("hass");
@@ -1202,6 +1474,7 @@ class MyenergiFlowCard extends i {
             c.eddi?.power_entity, c.eddi?.status_entity, c.eddi?.heater_entity,
             c.zappi?.max_rate_entity, c.battery?.boost_entity,
             c.zappi?.controls?.hold_entity, c.eddi?.controls?.hold_entity, c.battery?.controls?.hold_entity,
+            ...(c.priorities?.devices ?? []).flatMap((d) => [d.entity, d.target_entity]),
         ].filter((x) => !!x);
     }
     /** Open HA's more-info dialog (current value + history graph) for an entity. */
@@ -1215,6 +1488,7 @@ class MyenergiFlowCard extends i {
     disconnectedCallback() {
         super.disconnectedCallback();
         this._closePopup();
+        this._exitArrange();
     }
     /** Build the configured card with HA's own helpers and show it in a modal on <body>. */
     async _openPopup(popup, device) {
@@ -1229,7 +1503,7 @@ class MyenergiFlowCard extends i {
             cardEl.hass = this.hass;
         let controls = null;
         if (device && (this._config?.[device]?.controls || this._config?.[device]?.mode_entity)) {
-            const el = document.createElement("myenergi-device-controls");
+            const el = document.createElement(CONTROLS_TAG);
             el.config = this._config;
             el.device = device;
             el.hass = this.hass;
@@ -1264,22 +1538,300 @@ class MyenergiFlowCard extends i {
             panel.append(controls);
         if (cardEl)
             panel.append(cardEl);
+        const prioButton = device ? this._priorityButton(device) : null;
+        if (prioButton)
+            panel.append(prioButton);
         overlay.append(panel);
         overlay.addEventListener("click", (e) => { if (e.target === overlay)
             this._closePopup(); });
         document.addEventListener("keydown", this._popupKey);
         document.body.append(overlay);
         this._popup = overlay;
-        this._popupCard = cardEl;
-        this._popupControls = controls;
+        this._popupLive = [cardEl, controls].filter((x) => !!x);
         close.focus();
     }
     _closePopup() {
         this._popup?.remove();
         this._popup = null;
-        this._popupCard = null;
-        this._popupControls = null;
+        this._popupLive = [];
         document.removeEventListener("keydown", this._popupKey);
+    }
+    // ---------------------------------------------------------------- device priority
+    get _prioDevices() {
+        return this._config?.priorities?.devices ?? [];
+    }
+    _inPriorities(id) {
+        return this._prioDevices.some((d) => d.node === id);
+    }
+    _prioLevels() {
+        return this._prioDraft ?? levelsFromHass(this.hass, this._prioDevices);
+    }
+    willUpdate(changed) {
+        if (changed.has("hass") && this._prioDraft && this.hass) {
+            if (same(this._prioDraft, levelsFromHass(this.hass, this._prioDevices))) {
+                this._prioDraft = null;
+            }
+            else if (Date.now() - this._prioDraftSince > 90000) {
+                this._prioDraft = null;
+                this._prioError = "Home Assistant didn't take the new order, so this is the current one.";
+            }
+        }
+    }
+    async _commitLevels(next) {
+        if (same(next, this._prioLevels()))
+            return;
+        const before = this.hass;
+        this._prioError = "";
+        this._prioDraft = next;
+        this._prioDraftSince = Date.now();
+        try {
+            await writeLevels(before, this._prioDevices, next);
+            this._prioSavedAt = Date.now();
+        }
+        catch (err) {
+            this._prioDraft = null;
+            this._prioError = `Couldn't change the order: ${err?.message ?? err}`;
+        }
+    }
+    async _enterArrange(focus) {
+        if (!this._prioDevices.length || this._arrange)
+            return;
+        this._arrange = true;
+        this._prioError = "";
+        document.addEventListener("keydown", this._arrangeKey);
+        if (focus) {
+            await this.updateComplete;
+            this.renderRoot.querySelector(`[data-dev="${focus}"]`)?.focus();
+        }
+    }
+    _exitArrange() {
+        this._endPress();
+        this._arrange = false;
+        document.removeEventListener("keydown", this._arrangeKey);
+    }
+    /** "Device priority" at the foot of a device's pop-up, for anyone who doesn't know about long-press. */
+    _priorityButton(device) {
+        if (!this._inPriorities(device))
+            return null;
+        const b = document.createElement("button");
+        b.textContent = "Device priority ›";
+        b.style.cssText =
+            "display:block;margin:4px 8px 8px auto;background:none;border:0;cursor:pointer;padding:8px;" +
+                "font:inherit;font-size:13px;color:var(--secondary-text-color,#cecdcd);";
+        b.addEventListener("click", () => {
+            this._closePopup();
+            this.scrollIntoView({ block: "center", behavior: "smooth" });
+            void this._enterArrange(device);
+        });
+        return b;
+    }
+    _svgPoint(clientX, clientY) {
+        const m = this._svgEl()?.getScreenCTM();
+        if (!m)
+            return null;
+        const p = new DOMPoint(clientX, clientY).matrixTransform(m.inverse());
+        return { x: p.x, y: p.y };
+    }
+    _prioDown(e, id) {
+        if (e.button !== 0 || this._press)
+            return;
+        const press = { id, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, timer: undefined, longPressed: false };
+        if (!this._arrange) {
+            // Long-press: enter arrange mode with this device already picked up.
+            press.timer = window.setTimeout(() => {
+                press.longPressed = true;
+                void this._enterArrange();
+                this._lift(id, press.x0, press.y0);
+            }, 500);
+        }
+        this._press = press;
+    }
+    _svgEl() {
+        return this.renderRoot.querySelector("svg.card-svg");
+    }
+    _lift(id, clientX, clientY) {
+        const pt = this._svgPoint(clientX, clientY);
+        if (!pt || this._drag)
+            return;
+        // Capture on the SVG, not the node: the dragged node is redrawn on top, which replaces its element.
+        // Only now, so a plain tap still lands on the node.
+        if (this._press)
+            try {
+                this._svgEl()?.setPointerCapture(this._press.pointerId);
+            }
+            catch { /* pointer gone */ }
+        navigator.vibrate?.(10);
+        const angles = new Map(this._layout.positions.map((p) => [p.id, p.angleDeg]));
+        this._drag = {
+            id, angle: angles.get(id) ?? this._pointerAngle(pt), drop: null,
+            baseCw: [...this._layout.cw],
+            baseAngles: this._layout.cw.map((d) => angles.get(d) ?? 0),
+        };
+    }
+    _prioMove(e) {
+        const p = this._press;
+        if (!p || e.pointerId !== p.pointerId)
+            return;
+        const moved = Math.hypot(e.clientX - p.x0, e.clientY - p.y0);
+        if (!this._drag) {
+            if (!this._arrange && moved > 10)
+                this._endPress(); // moving before the long-press: a scroll, not a drag
+            else if (this._arrange && moved > 4)
+                this._lift(p.id, e.clientX, e.clientY);
+            if (!this._drag)
+                return;
+        }
+        const pt = this._svgPoint(e.clientX, e.clientY);
+        if (!pt)
+            return;
+        const angle = this._clampToDeviceArc(this._pointerAngle(pt), this._drag.baseAngles);
+        const u = ringCoordinate(angle, this._drag.baseAngles);
+        const drop = ringDrop(this._prioLevels(), this._drag.id, this._drag.baseCw, u);
+        this._drag = { ...this._drag, angle, drop };
+    }
+    /** Angle of a point round the hub, degrees clockwise from 12 o'clock. */
+    _pointerAngle(pt) {
+        return ((Math.atan2(pt.y - CENTRE_Y, pt.x - CENTRE_X) * 180) / Math.PI + 90 + 360) % 360;
+    }
+    /**
+     * Keep a dragged device on its stretch of the ring: from half a slot before the
+     * first device to half a slot after the last, so it can't swing over the house or solar.
+     */
+    _clampToDeviceArc(angle, slots) {
+        if (!slots.length)
+            return angle;
+        const step = slots.length > 1 ? slots[1] - slots[0] : 360 / Math.max(1, this._layout.positions.length);
+        const lo = slots[0] - step / 2;
+        const hi = slots[slots.length - 1] + step / 2;
+        // measure from the middle of the gap (through the house) so angles just past 0 count as "near the end"
+        const mid = (lo + hi) / 2;
+        let a = angle;
+        while (a < mid - 180)
+            a += 360;
+        while (a > mid + 180)
+            a -= 360;
+        return Math.max(lo, Math.min(hi, a));
+    }
+    _prioUp(e) {
+        const p = this._press;
+        if (!p || e.pointerId !== p.pointerId)
+            return;
+        const drag = this._drag;
+        if (drag || p.longPressed)
+            this._suppressClickUntil = Date.now() + 500;
+        this._endPress();
+        if (drag?.drop)
+            void this._commitLevels(applyDrop(this._prioLevels(), drag.id, drag.drop));
+    }
+    _endPress() {
+        if (this._press) {
+            window.clearTimeout(this._press.timer);
+            try {
+                this._svgEl()?.releasePointerCapture(this._press.pointerId);
+            }
+            catch { /* not captured */ }
+        }
+        this._press = null;
+        this._drag = null;
+    }
+    _prioKey(e, id) {
+        if (e.key === "Escape" || e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            this._exitArrange();
+            return;
+        }
+        const step = e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : 0;
+        if (!step)
+            return;
+        e.preventDefault();
+        const next = stepMove(this._prioLevels(), id, step);
+        if (next)
+            void this._commitLevels(next).then(async () => {
+                await this.updateComplete;
+                this.renderRoot.querySelector(`[data-dev="${id}"]`)?.focus();
+            });
+    }
+    /**
+     * Arrange mode guide: the ring the devices pivot along (dashed), and an arrow
+     * running anticlockwise from the house through the device slots, first to last.
+     */
+    _renderRail(positions, cw) {
+        const angles = cw
+            .map((id) => positions.find((p) => p.id === id)?.angleDeg)
+            .filter((a) => a !== undefined);
+        const pt = (r, a) => {
+            const rad = (a * Math.PI) / 180;
+            return [CENTRE_X + r * Math.sin(rad), CENTRE_Y - r * Math.cos(rad)];
+        };
+        let arrow = A;
+        if (angles.length > 1) {
+            const step = 360 / Math.max(positions.length, 1);
+            const r = ORBIT_R - NODE_R - 16;
+            const from = angles[angles.length - 1] + step * 0.3; // by the house
+            const to = angles[0] - step * 0.3; // past the last device
+            const [x1, y1] = pt(r, from);
+            const [x2, y2] = pt(r, to);
+            const large = from - to > 180 ? 1 : 0;
+            // arrowhead: tangent to the circle at `to`, pointing anticlockwise
+            const rad = (to * Math.PI) / 180;
+            const tx = -Math.cos(rad), ty = -Math.sin(rad); // direction of decreasing angle
+            const nx = Math.sin(rad), ny = -Math.cos(rad); // outward normal
+            const h = 7;
+            arrow = w `
+        <path d="M ${x1} ${y1} A ${r} ${r} 0 ${large} 0 ${x2} ${y2}" fill="none"
+          stroke="#ffffff" stroke-opacity="0.55" stroke-width="2" stroke-linecap="round"/>
+        <path d="M ${x2 - tx * h + nx * h * 0.7} ${y2 - ty * h + ny * h * 0.7} L ${x2} ${y2}
+                 L ${x2 - tx * h - nx * h * 0.7} ${y2 - ty * h - ny * h * 0.7}"
+          fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round"/>
+        ${(() => {
+                const [lx, ly] = pt(r - 14, from - step * 0.08);
+                return w `<text x="${lx}" y="${ly + 4}" text-anchor="middle" font-size="11" font-weight="700"
+            fill="#ffffff" fill-opacity="0.7">1st</text>`;
+            })()}`;
+        }
+        // The rail: the stretch of ring the devices can move along, broken where each device sits.
+        let rail = A;
+        if (angles.length) {
+            const step = 360 / Math.max(positions.length, 1);
+            const clear = (Math.asin(Math.min(1, (NODE_R + 6) / ORBIT_R)) * 180) / Math.PI; // half a node, in degrees
+            const stops = [angles[0] - step / 2, ...angles, angles[angles.length - 1] + step / 2];
+            const segs = [];
+            for (let i = 0; i < stops.length - 1; i++) {
+                const a = stops[i] + (i === 0 ? 0 : clear);
+                const b = stops[i + 1] - (i === stops.length - 2 ? 0 : clear);
+                if (b - a > 2)
+                    segs.push([a, b]);
+            }
+            rail = segs.map(([a, b]) => {
+                const [x1, y1] = pt(ORBIT_R, a);
+                const [x2, y2] = pt(ORBIT_R, b);
+                return w `<path d="M ${x1} ${y1} A ${ORBIT_R} ${ORBIT_R} 0 0 1 ${x2} ${y2}" fill="none"
+          stroke="#ffffff" stroke-opacity="0.35" stroke-width="2" stroke-dasharray="3 7" stroke-linecap="round"/>`;
+            });
+        }
+        return w `<g class="rail">${rail}${arrow}</g>`;
+    }
+    /** Tapping the card outside the devices finishes arranging. */
+    _svgClick(e) {
+        if (Date.now() < this._suppressClickUntil) {
+            e.stopPropagation();
+            return;
+        }
+        if (!this._arrange)
+            return;
+        if (e.composedPath().some((n) => n instanceof Element && n.hasAttribute("data-dev")))
+            return;
+        this._exitArrange();
+    }
+    _prioStatus() {
+        if (this._prioDraft)
+            return "Saving…";
+        if (this._prioDevices.some((d) => lagging(this.hass, d)))
+            return "Sending the new order to your myenergi devices. This usually takes a minute or two.";
+        if (this._prioSavedAt && Date.now() - this._prioSavedAt < 5 * 60000)
+            return "Saved to your myenergi devices.";
+        return "";
     }
     /** Centre tap: built-in pop-up if configured, else HA's own action handler. */
     _hubTap() {
@@ -1298,158 +1850,176 @@ class MyenergiFlowCard extends i {
             composed: true,
         }));
     }
-    _renderNode(node, pos) {
+    /**
+     * A node, drawn at the origin and swung into place round the hub by its angle,
+     * so when the order changes it travels along the ring (and stays upright).
+     */
+    _renderNode(node, pos, prio) {
         if (node.hidden)
             return A;
+        const isDevice = this._inPriorities(node.id);
+        if (!isDevice) {
+            // Fixed nodes stay at plain coordinates: no transform, so custom (HTML) icons stay put on iOS.
+            return w `<g class="node-fixed ${this._arrange ? "faded" : ""}">${this._renderNodeInner(node, pos, prio)}</g>`;
+        }
+        const dragging = this._drag?.id === node.id;
+        const angle = dragging ? this._drag.angle : pos.angleDeg;
+        const local = { ...pos, cx: 0, cy: 0, angleDeg: angle };
+        return w `
+      <g class="node-pos ${dragging ? "dragging" : ""}" style="transform: ${orbit(angle)}">
+        ${this._renderNodeInner(node, local, prio)}
+      </g>
+    `;
+    }
+    _renderNodeInner(node, pos, prio) {
         const body = this._renderNodeBody(node, pos);
+        const extras = w `
+      ${prio.target ? w `<circle cx="${pos.cx}" cy="${pos.cy}" r="${NODE_R + 9}" fill="none" stroke="#ffffff" stroke-width="2" stroke-dasharray="5 4"/>` : A}
+      ${prio.number !== undefined
+            ? w `
+              <circle cx="${pos.cx + NODE_R * 0.72}" cy="${pos.cy + NODE_R * 0.72}" r="12.5"
+                fill="${prio.dashed ? COLORS.card : "#ffffff"}" stroke="#ffffff" stroke-width="2"
+                stroke-dasharray="${prio.dashed ? "3 2.5" : "none"}"/>
+              <text x="${pos.cx + NODE_R * 0.72}" y="${pos.cy + NODE_R * 0.72 + 5}" text-anchor="middle" font-size="14"
+                font-weight="700" fill="${prio.dashed ? "#ffffff" : "#111111"}">${prio.number}</text>`
+            : A}`;
         if (!this.hass)
-            return body;
+            return w `${body}${extras}`;
         // Node tap: built-in pop-up if configured, else more-info for tap_entity / power_entity.
         const nodeCfg = this._config?.[node.id];
         const popup = nodeCfg?.popup;
         const tapEntity = node.tapEntity;
         const device = node.id === "zappi" || node.id === "eddi" || node.id === "battery" ? node.id : undefined;
         const hasControls = !!(device && nodeCfg?.controls);
-        let open;
+        const id = node.id;
+        const prioDev = this._inPriorities(id);
+        let open = null;
         if (popup?.card || hasControls) {
             open = () => void this._openPopup({ ...popup, title: popup?.title ?? node.label }, device);
         }
         else if (tapEntity) {
             open = () => this._openMoreInfo(tapEntity);
         }
-        else {
-            return body;
-        }
+        if (!open && !prioDev)
+            return w `${body}${extras}`;
+        const label = this._arrange && prioDev
+            ? `${node.label}, priority ${prio.number ?? ""}. Arrow keys move it; Enter when done.`
+            : `${popup?.card || hasControls ? node.label : open ? `${node.label} power history` : node.label}${prioDev ? ". Long-press to arrange device priority." : ""}`;
         return w `
-      <g class="tappable" role="button" tabindex="0" aria-label="${popup?.card || hasControls ? node.label : `${node.label} power history`}"
-        @click=${open}
+      <g class="tappable ${prioDev ? "pressable" : ""}" role="button" tabindex="0" aria-label="${label}"
+        data-dev=${prioDev ? id : A}
+        @pointerdown=${prioDev ? (e) => this._prioDown(e, id) : A}
+        @contextmenu=${prioDev ? (e) => e.preventDefault() : A}
+        @click=${() => { if (!this._arrange && Date.now() >= this._suppressClickUntil)
+            open?.(); }}
         @keydown=${(e) => {
-            if (e.key === "Enter" || e.key === " ") {
+            if (this._arrange && prioDev) {
+                this._prioKey(e, id);
+                return;
+            }
+            if (open && (e.key === "Enter" || e.key === " ")) {
                 e.preventDefault();
                 open();
             }
         }}>
         <circle cx="${pos.cx}" cy="${pos.cy}" r="${NODE_R + 14}" fill="transparent"/>
         ${body}
+        ${extras}
       </g>
     `;
     }
+    /**
+     * A node in the myenergi app's style: filled with its colour and glowing while
+     * active, a flat grey disc while idle. Readings sit above the circle in the top
+     * half of the ring and below it in the bottom half.
+     */
     _renderNodeBody(node, pos) {
-        const stroke = node.active ? node.color : COLORS.dim;
-        const valueColour = node.active ? node.color : COLORS.muted;
-        const useM2Icon = node.icon === M2_DEFAULT_ICONS[node.id];
-        const powerY = node.id === "home"
-            ? pos.cy - NODE_R - 12
-            : pos.cy + NODE_R + 18;
-        const iconYOffset = node.id === "home" ? -3 : 0;
+        const { cx, cy } = pos;
+        const active = node.active;
+        const above = Math.cos((pos.angleDeg * Math.PI) / 180) > 0.01;
+        const isDevice = node.id === "zappi" || node.id === "eddi" || node.id === "battery";
+        const valueY = above ? cy - NODE_R - 13 : cy + NODE_R + 25;
+        const iconColour = active ? "#ffffff" : COLORS.idleIcon;
+        const s = NODE_ICON_SIZE;
+        const iconY = cy - s / 2 + (node.id === "home" ? -2 : 0);
+        // Arranging is about priority: status badges and readings step aside for the priority number.
+        const badges = !this._arrange;
+        const badge = (bx, by, ring, glyph) => w `
+      <circle cx="${bx}" cy="${by}" r="11.5" fill="${COLORS.badge}" stroke="${ring}" stroke-width="2.5"/>
+      ${glyph}`;
+        const tr = [cx + NODE_R * 0.72, cy - NODE_R * 0.72];
+        const tl = [cx - NODE_R * 0.72, cy - NODE_R * 0.72];
+        const bl = [cx - NODE_R * 0.72, cy + NODE_R * 0.72];
+        const line = (d, w$1 = 2.2) => w `<path d="${d}" fill="none" stroke="#ffffff" stroke-width="${w$1}"
+      stroke-linecap="round" stroke-linejoin="round"/>`;
+        // Top-right: what the device is doing, one at a time: done, paused, unplugged, or ▶ while running.
+        let topRight = A;
+        if (badges) {
+            const [bx, by] = tr;
+            if (node.complete && !node.boosting) {
+                topRight = badge(bx, by, node.color, line(`M ${bx - 4} ${by} l 3 3 5 -6`));
+            }
+            else if (node.paused) {
+                topRight = badge(bx, by, node.color, line(`M ${bx - 2.6} ${by - 4} v 8 M ${bx + 2.6} ${by - 4} v 8`, 2.8));
+            }
+            else if (node.unplugged) {
+                topRight = badge(bx, by, COLORS.muted, w `
+          <g transform="translate(${bx - 6} ${by - 6}) scale(0.5)" fill="none" stroke="#ffffff" stroke-width="2.4"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5"/><path d="M3 3l18 18"/>
+          </g>`);
+            }
+            else if (isDevice && active) {
+                topRight = badge(bx, by, node.color, w `<path d="M ${bx - 3} ${by - 5} L ${bx + 5} ${by} L ${bx - 3} ${by + 5} Z" fill="#ffffff"/>`);
+            }
+        }
         return w `
-      <circle cx="${pos.cx}" cy="${pos.cy}" r="${NODE_R}"
-        fill="url(#node-grad-${node.id})" stroke="${stroke}" stroke-width="2.5"/>
-      <defs>
-        <radialGradient id="node-grad-${node.id}" cx="50%" cy="65%" r="70%">
-          <stop offset="0%" stop-color="${stroke}" stop-opacity="0.3"/>
-          <stop offset="100%" stop-color="${COLORS.card}" stop-opacity="0.96"/>
-        </radialGradient>
-      </defs>
-      ${useM2Icon
-            ? w `
-              <foreignObject x="${pos.cx - NODE_ICON_SIZE / 2}" y="${pos.cy - NODE_ICON_SIZE / 2 + iconYOffset}"
-                width="${NODE_ICON_SIZE}" height="${NODE_ICON_SIZE}">
-                <div xmlns="http://www.w3.org/1999/xhtml" class="node-icon">
-                  ${m2NodeIcon(node.id, node.socPct ?? null, node.houseMood ?? "neutral")}
-                </div>
-              </foreignObject>
-            `
+      ${active ? w `<circle cx="${cx}" cy="${cy}" r="${NODE_R}" fill="${node.color}" opacity="0.6" filter="url(#node-glow)"/>` : A}
+      ${active ? w `<circle cx="${cx}" cy="${cy}" r="${NODE_R}" fill="#000000"/>` : A}
+      <!-- over black, the fill comes out a deeper shade than the bright outline, as in the app -->
+      <circle cx="${cx}" cy="${cy}" r="${NODE_R}"
+        fill="${active ? node.color : COLORS.idleFill}" fill-opacity="${active ? 0.68 : 1}"
+        stroke="${active ? node.color : "none"}" stroke-width="2.5"/>
+      ${node.icon === M2_DEFAULT_ICONS[node.id]
+            ? w `<g transform="translate(${cx - s / 2} ${iconY})" style="color:${iconColour}">
+              ${m2NodeIcon(node.id, node.socPct ?? null, node.houseMood ?? "neutral")}
+            </g>`
             : w `
-              <foreignObject x="${pos.cx - NODE_ICON_SIZE / 2}" y="${pos.cy - NODE_ICON_SIZE / 2 + iconYOffset}"
-                width="${NODE_ICON_SIZE}" height="${NODE_ICON_SIZE}">
-                <div xmlns="http://www.w3.org/1999/xhtml" class="node-icon ${node.active ? "" : "idle"}">
+              <foreignObject x="${cx - s / 2}" y="${iconY}" width="${s}" height="${s}">
+                <div xmlns="http://www.w3.org/1999/xhtml" class="node-icon ${active ? "" : "idle"}">
                   <ha-icon icon="${node.icon}"></ha-icon>
                 </div>
-              </foreignObject>
-            `}
-      ${node.id === "home" || node.active
-            ? w `<text x="${pos.cx}" y="${powerY}" text-anchor="middle"
-              font-size="14.95" font-weight="700" fill="${valueColour}">${formatPower(node.powerW)}</text>`
+              </foreignObject>`}
+      ${badges && (node.id === "home" || active)
+            ? w `<text x="${cx}" y="${valueY}" text-anchor="middle" fill="${active ? node.color : COLORS.muted}">
+              <tspan font-size="20.5" font-weight="600">${(Math.abs(node.powerW) / 1000).toFixed(1)}</tspan><tspan
+                font-size="13" font-weight="700" dx="3.5">kW</tspan></text>`
             : A}
-      ${node.held
-            ? w `
-              <circle cx="${pos.cx - NODE_R * 0.72}" cy="${pos.cy + NODE_R * 0.72}" r="10"
-                fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
-              <!-- mdi:account as a plain path: iOS Safari misplaces HTML inside foreignObject -->
-              <path transform="translate(${pos.cx - NODE_R * 0.72 - 6} ${pos.cy + NODE_R * 0.72 - 6}) scale(0.5)" fill="#ffffff"
-                d="M12,4A4,4 0 0,1 16,8A4,4 0 0,1 12,12A4,4 0 0,1 8,8A4,4 0 0,1 12,4M12,14C16.42,14 20,15.79 20,18V20H4V18C4,15.79 7.58,14 12,14Z"/>
-            `
-            : A}
-      ${node.heater || node.maxRate
+      ${badges && node.boosting && !node.unplugged
             ? (() => {
-                // Mode badge, top-left: heater number on eddi, max-rate arrow on zappi.
-                const bx = pos.cx - NODE_R * 0.72;
-                const by = pos.cy - NODE_R * 0.72;
-                return w `
-                <circle cx="${bx}" cy="${by}" r="10"
-                  fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
-                ${node.heater
-                    ? w `<text x="${bx}" y="${by + 4}" text-anchor="middle"
-                        font-size="11.5" font-weight="700" fill="#ffffff">${node.heater}</text>`
-                    : w `<path d="M ${bx} ${by + 4.5} V ${by - 4} M ${bx - 3.5} ${by - 0.5} L ${bx} ${by - 4} L ${bx + 3.5} ${by - 0.5}"
-                        fill="none" stroke="#ffffff" stroke-width="2"
-                        stroke-linecap="round" stroke-linejoin="round"/>`}
-              `;
+                // Top-left: boost chevrons take the left side while boosting.
+                const [bx, by] = tl;
+                return badge(bx, by, node.color, line(`M ${bx - 4} ${by - 0.5} l 4 -4 4 4 M ${bx - 4} ${by + 4.5} l 4 -4 4 4`));
+            })()
+            : badges && (node.heater || node.maxRate)
+                ? (() => {
+                    // Top-left otherwise: heater number on eddi, max-rate arrow on zappi.
+                    const [bx, by] = tl;
+                    return badge(bx, by, node.color, node.heater
+                        ? w `<text x="${bx}" y="${by + 4.5}" text-anchor="middle" font-size="13" font-weight="700"
+                    fill="#ffffff">${node.heater}</text>`
+                        : line(`M ${bx} ${by + 4.5} V ${by - 4} M ${bx - 3.5} ${by - 0.5} L ${bx} ${by - 4} L ${bx + 3.5} ${by - 0.5}`));
+                })()
+                : A}
+      ${badges && node.held
+            ? (() => {
+                const [bx, by] = bl;
+                // mdi:account as a plain path: iOS Safari misplaces HTML inside foreignObject
+                return badge(bx, by, node.color, w `<path transform="translate(${bx - 6} ${by - 6}) scale(0.5)" fill="#ffffff"
+                d="M12,4A4,4 0 0,1 16,8A4,4 0 0,1 12,12A4,4 0 0,1 8,8A4,4 0 0,1 12,4M12,14C16.42,14 20,15.79 20,18V20H4V18C4,15.79 7.58,14 12,14Z"/>`);
             })()
             : A}
-      ${node.boosting && !node.unplugged
-            ? (() => {
-                const bx = pos.cx + NODE_R * 0.72;
-                const by = pos.cy - NODE_R * 0.72;
-                return w `
-                <circle cx="${bx}" cy="${by}" r="10"
-                  fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
-                <path d="M ${bx - 4} ${by - 0.5} l 4 -4 4 4 M ${bx - 4} ${by + 4.5} l 4 -4 4 4"
-                  fill="none" stroke="#ffffff" stroke-width="2"
-                  stroke-linecap="round" stroke-linejoin="round"/>
-              `;
-            })()
-            : A}
-      ${node.complete && !node.boosting
-            ? w `
-              <circle cx="${pos.cx + NODE_R * 0.72}" cy="${pos.cy - NODE_R * 0.72}" r="10"
-                fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
-              <path d="M ${pos.cx + NODE_R * 0.72 - 4} ${pos.cy - NODE_R * 0.72}
-                l 3 3 5 -6"
-                fill="none" stroke="#ffffff" stroke-width="2"
-                stroke-linecap="round" stroke-linejoin="round"/>
-            `
-            : A}
-      ${node.paused
-            ? (() => {
-                // Car plugged in, not charging: pause bars, top-right.
-                const bx = pos.cx + NODE_R * 0.72;
-                const by = pos.cy - NODE_R * 0.72;
-                return w `
-                <circle cx="${bx}" cy="${by}" r="10"
-                  fill="${COLORS.card}" stroke="${node.color}" stroke-width="2"/>
-                <path d="M ${bx - 2.5} ${by - 3.5} v 7 M ${bx + 2.5} ${by - 3.5} v 7"
-                  fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
-              `;
-            })()
-            : A}
-      ${node.unplugged
-            ? (() => {
-                const bx = pos.cx + NODE_R * 0.72;
-                const by = pos.cy - NODE_R * 0.72;
-                return w `
-                <circle cx="${bx}" cy="${by}" r="10"
-                  fill="${COLORS.card}" stroke="${COLORS.muted}" stroke-width="2"/>
-                <g transform="translate(${bx - 6} ${by - 6}) scale(0.5)"
-                  fill="none" stroke="#ffffff" stroke-width="2.4"
-                  stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5"/>
-                  <path d="M3 3l18 18"/>
-                </g>
-              `;
-            })()
-            : A}
+      ${topRight}
     `;
     }
     _renderHub(selfPct) {
@@ -1472,6 +2042,8 @@ class MyenergiFlowCard extends i {
     `;
     }
     _renderHubBody(selfPct) {
+        const showLeaf = this._config?.hub?.show_leaf !== false;
+        const value = selfPct === null ? "–" : `${selfPct}%`;
         return w `
       <defs>
         <radialGradient id="hub-grad" cx="50%" cy="50%" r="50%">
@@ -1481,14 +2053,19 @@ class MyenergiFlowCard extends i {
       </defs>
       <circle cx="${CENTRE_X}" cy="${CENTRE_Y}" r="${HUB_R}"
         fill="url(#hub-grad)" stroke="${COLORS.stroke}" stroke-width="2"/>
-      <foreignObject x="${CENTRE_X - 10}" y="${CENTRE_Y - 22}" width="20" height="20">
-        <div xmlns="http://www.w3.org/1999/xhtml"
-          style="display:flex;align-items:center;justify-content:center;width:20px;height:20px;">
-          ${leafIcon()}
-        </div>
-      </foreignObject>
-      <text x="${CENTRE_X}" y="${CENTRE_Y + 15}" text-anchor="middle"
-        font-size="17.25" font-weight="700" fill="${COLORS.leafGreen}">${selfPct === null ? "–" : `${selfPct}%`}</text>
+      ${showLeaf
+            ? w `
+              <foreignObject x="${CENTRE_X - 10}" y="${CENTRE_Y - 22}" width="20" height="20">
+                <div xmlns="http://www.w3.org/1999/xhtml"
+                  style="display:flex;align-items:center;justify-content:center;width:20px;height:20px;">
+                  ${leafIcon()}
+                </div>
+              </foreignObject>
+              <text x="${CENTRE_X}" y="${CENTRE_Y + 15}" text-anchor="middle"
+                font-size="17.25" font-weight="700" fill="${COLORS.leafGreen}">${value}</text>`
+            : w `
+              <text x="${CENTRE_X}" y="${CENTRE_Y}" text-anchor="middle" dominant-baseline="central"
+                font-size="25" font-weight="700" fill="${COLORS.leafGreen}">${value}</text>`}
     `;
     }
     render() {
@@ -1496,18 +2073,77 @@ class MyenergiFlowCard extends i {
             return A;
         const hass = this.hass ?? DUMMY_HASS;
         const cs = buildState(hass, this.hass ? this._config : DUMMY_CONFIG);
-        const visibleNodeIds = SLOT_ORDER.filter((id) => cs.nodes.some((node) => node.id === id && !node.hidden));
-        const positions = radialPositions(visibleNodeIds);
+        const visible = (id) => cs.nodes.some((node) => node.id === id && !node.hidden);
+        // Devices go round the ring in priority order: priority 1 next to the house on its left.
+        const usePrio = !!this.hass && this._prioDevices.length > 0;
+        const levels = usePrio ? this._prioLevels() : [];
+        const drag = this._drag;
+        const shown = drag?.drop ? applyDrop(levels, drag.id, drag.drop) : levels;
+        const devices = DEVICE_CLOCKWISE.filter(visible);
+        const cw = usePrio ? clockwiseDevices(shown, devices) : devices;
+        // App order: house, grid/generator, solar, then the devices, spaced evenly.
+        // A hidden generator gives up its slot, so there's no gap while it's idle.
+        const order = ["home", "grid", "solar", ...cw].filter(visible);
+        const positions = radialPositions(order);
+        if (!drag)
+            this._layout = { cw, positions };
+        const numbers = toPriorities(shown);
+        const targets = drag?.drop?.kind === "join" ? levels[drag.drop.index] ?? [] : [];
+        const prioFor = (id) => {
+            if (!this._arrange || !this._inPriorities(id))
+                return {};
+            const d = this._prioDevices.find((x) => x.node === id);
+            return { number: numbers[id], dashed: lagging(this.hass, d), target: targets.includes(id) };
+        };
+        const landing = drag ? positions.find((p) => p.id === drag.id) : undefined;
         const anim = this._config.display?.flow_animation_speed ?? "auto";
+        const note = this._arrange ? libbiNote(shown, this._prioName) : "";
+        const status = this._arrange ? this._prioStatus() : "";
         return b `
       <ha-card>
         ${this._config.title ? b `<div class="card-header">${this._config.title}</div>` : A}
-        <svg class="card-svg" viewBox="0 0 ${SVG_W} ${SVG_H}" xmlns="http://www.w3.org/2000/svg"
-          font-family="Overpass, sans-serif" font-weight="700" role="img" aria-label="Energy flow">
-          ${renderSpokes(cs.spokes, positions, anim)}
-          ${cs.nodes.map((n) => this._renderNode(n, positions.find((p) => p.id === n.id)))}
-          ${this._renderHub(cs.selfConsumptionPct)}
+        <svg class="card-svg ${this._arrange ? "arranging" : ""}" viewBox="0 0 ${SVG_W} ${SVG_H}" xmlns="http://www.w3.org/2000/svg"
+          font-family="Overpass, sans-serif" font-weight="700" role="img" aria-label="Energy flow"
+          @click=${(e) => this._svgClick(e)}
+          @pointermove=${(e) => this._prioMove(e)}
+          @pointerup=${(e) => this._prioUp(e)}
+          @pointercancel=${() => this._endPress()}
+          @touchmove=${this._touchMove}>
+          <defs>
+            <filter id="node-glow" x="-60%" y="-60%" width="220%" height="220%">
+              <feGaussianBlur stdDeviation="7"/>
+            </filter>
+          </defs>
+          <g class="spokes">${cs.spokes.map((spoke) => {
+            const p = positions.find((x) => x.id === spoke.node);
+            if (!p)
+                return A;
+            const dragging = drag?.id === spoke.node;
+            // drawn pointing straight up, then turned to its node about the hub
+            return w `<g class="pivot ${dragging ? "dragging" : ""}" style="transform-origin: ${CENTRE_X}px ${CENTRE_Y}px; transform: rotate(${dragging ? drag.angle : p.angleDeg}deg)">
+              ${renderSpokes([spoke], [{ ...p, cx: CENTRE_X, cy: CENTRE_Y - ORBIT_R, angleDeg: 0 }], anim)}
+            </g>`;
+        })}</g>
+          ${this._arrange ? this._renderRail(positions, cw) : A}
+          ${landing && drag?.drop?.kind === "insert"
+            ? w `<circle cx="${landing.cx}" cy="${landing.cy}" r="${NODE_R}" fill="none"
+                stroke="#ffffff88" stroke-width="2" stroke-dasharray="6 5"/>`
+            : A}
+          ${cs.nodes.map((n) => this._renderNode(n, positions.find((p) => p.id === n.id), prioFor(n.id)))}
+          <g class="hub-layer">${this._renderHub(cs.selfConsumptionPct)}</g>
         </svg>
+        ${this._arrange
+            ? b `
+              <div class="arrange">
+                <div class="arrange-top">
+                  <span>Nearest the house gets surplus first. Drop one device onto another to share.</span>
+                  <button class="done" @click=${() => this._exitArrange()}>Done</button>
+                </div>
+                ${note ? b `<div class="arrange-msg">${note}</div>` : A}
+                ${status ? b `<div class="arrange-msg" role="status">${status}</div>` : A}
+                ${this._prioError ? b `<div class="arrange-msg err" role="alert">${this._prioError}</div>` : A}
+              </div>`
+            : A}
       </ha-card>
     `;
     }
@@ -1519,12 +2155,27 @@ __decorate([
 __decorate([
     r()
 ], MyenergiFlowCard.prototype, "_config", void 0);
-if (!customElements.get("myenergi-flow-card")) {
-    customElements.define("myenergi-flow-card", MyenergiFlowCard);
+__decorate([
+    r()
+], MyenergiFlowCard.prototype, "_arrange", void 0);
+__decorate([
+    r()
+], MyenergiFlowCard.prototype, "_drag", void 0);
+__decorate([
+    r()
+], MyenergiFlowCard.prototype, "_prioDraft", void 0);
+__decorate([
+    r()
+], MyenergiFlowCard.prototype, "_prioError", void 0);
+__decorate([
+    r()
+], MyenergiFlowCard.prototype, "_prioSavedAt", void 0);
+if (!customElements.get(CARD_TAG)) {
+    customElements.define(CARD_TAG, MyenergiFlowCard);
     window.customCards = window.customCards || [];
     window.customCards.push({
-        type: "myenergi-flow-card",
-        name: "myenergi Flow Card",
+        type: CARD_TAG,
+        name: CARD_TAG.endsWith("-dev") ? "myenergi Flow Card (dev)" : "myenergi Flow Card",
         description: "Radial energy flow card styled after the myenergi app.",
         preview: true,
     });
