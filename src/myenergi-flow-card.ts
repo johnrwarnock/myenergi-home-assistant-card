@@ -27,6 +27,12 @@ declare global {
   }
 }
 
+/** kW to one decimal place, without a trailing ".0": 0.8, 1, 6.7, 12. */
+export function formatKw(w: number): string {
+  const kw = Math.round(Math.abs(w) / 100) / 10;
+  return Number.isInteger(kw) ? String(kw) : kw.toFixed(1);
+}
+
 /** CSS transform that puts something drawn at the origin on the ring at `angle`, upright. */
 function orbit(angle: number): string {
   return `translate(${CENTRE_X}px, ${CENTRE_Y}px) rotate(${angle}deg) translate(0px, ${-ORBIT_R}px) rotate(${-angle}deg)`;
@@ -618,7 +624,7 @@ class MyenergiFlowCard extends LitElement {
       ${
         badges && (node.id === "home" || active)
           ? svg`<text x="${cx}" y="${valueY}" text-anchor="middle" fill="${active ? node.color : COLORS.muted}">
-              <tspan font-size="20.5" font-weight="600">${(Math.abs(node.powerW) / 1000).toFixed(1)}</tspan><tspan
+              <tspan font-size="20.5" font-weight="600">${formatKw(node.powerW)}</tspan><tspan
                 font-size="13" font-weight="700" dx="3.5">kW</tspan></text>`
           : nothing
       }
